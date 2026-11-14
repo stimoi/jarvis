@@ -1,10 +1,10 @@
 {
-  "version": "0.5.2",
+  "version": "0.5.3",
   "shell": 1,
-  "sha256": "9fb1be79b097c71358f9322e403e4ee1f8158ffb250f44d30cfcf3f68c02500a",
-  "size": 313655,
-  "url": "https://github.com/stimoi/jarvis/releases/download/v0.5.2/JARVIS-update-0.5.2.zip",
+  "sha256": "9858f3604210f0812a53f516e9e3cc81c1cda0e6ee7fa9ee3db7b27c822cd5cd",
+  "size": 313659,
+  "url": "https://github.com/stimoi/jarvis/releases/download/v0.5.3/JARVIS-update-0.5.3.zip",
   "notes": "Améliorations et corrections.",
-  "date": "2026-11-14T11:57:30.705Z",
-  "sig": "HrYiuEdEexNOsbzPjcRxv+3m9KDkA/YoizGaW5F4qAEFPW1IqRpGOhGcJtK6xYinMobQnrC1vosPeNKbBbncAw=="
+  "date": "2026-11-14T16:29:52.406Z",
+  "sig": "sMefm174brq0GFpihaMQiniXvOTh5iCIO9gR/wEOsTdOCMwCmtoLOQGYfIFjCAtbiB901cnWxX0G4TAFcXE2CQ=="
 }
