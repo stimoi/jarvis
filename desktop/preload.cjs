@@ -9,9 +9,11 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
   // Fenêtre affichée seulement quand on appelle JARVIS : 'wake' (on l'appelle), 'done' (échange fini), 'mic-on' / 'mic-off'
   voiceEvent: (kind) => ipcRenderer.send('jarvis:voice', String(kind)),
   onToggleMic: (cb) => { ipcRenderer.on('jarvis:toggle-mic', () => cb()); },
+  onGesture: (cb) => { ipcRenderer.on('jarvis:gesture', (_e, a) => cb(String(a))); }, // geste -> « écoute » / « tais-toi »
   // Contrôle du PC avec les mains (webcam) : la vidéo est analysée dans l'appli, rien n'est envoyé sur Internet.
   hands: {
     tuto: () => ipcRenderer.invoke('jarvis:hands', 'tuto'),
+    config: () => ipcRenderer.invoke('jarvis:hands', 'config'),
     start: () => ipcRenderer.invoke('jarvis:hands', 'start'),
     stop: () => ipcRenderer.invoke('jarvis:hands', 'stop'),
     toggle: () => ipcRenderer.invoke('jarvis:hands', 'toggle'),

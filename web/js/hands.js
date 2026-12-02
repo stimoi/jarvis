@@ -2,6 +2,7 @@
 //  • ?mode=tuto    : tutoriel interactif, curseur d'entraînement dans la page (le vrai PC ne bouge pas)
 //  • ?mode=control : mini-fenêtre de l'appli de bureau, les gestes pilotent la vraie souris (via l'agent local)
 import { createGestures } from './gestures.js';
+import { GESTURES, ACTION, actionsFor, loadConfig, saveConfig, DEFAULT_MAP, DEFAULT_OPTS } from './gesture-actions.js';
 
 const $ = (s) => document.querySelector(s);
 const desktop = window.jarvisDesktop || null;
@@ -70,10 +71,23 @@ function draw(lm, status) {
   }
   ctx.restore();
 }
-const LABEL = { point: 'Curseur', drag: 'Clic maintenu', right: 'Clic droit', scroll: 'Défilement', swipe: 'Balayage', fist: 'Poing…', paused: 'En pause (poing 1 s pour reprendre)', none: 'Montre ta main' };
+const LABEL = { point: 'Curseur', drag: 'Clic maintenu', right: 'Clic droit', pinch: 'Pincement', move: '« V » : monte / descends', swipe: 'Balayage', hold: 'Pose tenue…', paused: 'En pause (refais le geste de pause pour reprendre)', none: 'Montre ta main' };
+const GNAME = Object.fromEntries(GESTURES.map((g) => [g.id, g]));
+const POSE_ICON = { fist: '✊', thumb_up: '👍', thumb_down: '👎', point: '☝️', rock: '🤘', shaka: '🤙', pinky: '🫰', v_move: '✌️', three: '🖖' };
 
 // ---------------------------------------------------------------- boucle
-const gestures = createGestures();
+// Configuration (localStorage partagé entre les fenêtres de l'appli) : actions choisies + sensibilité
+let cfg = loadConfig();
+const engineOpts = () => ({ zoneSize: cfg.opts.zoneSize, smoothing: cfg.opts.smoothing, pinch: cfg.opts.pinch, holdMs: cfg.opts.holdMs, mirror: cfg.opts.mirror, scrollGain: cfg.opts.scrollGain });
+// contrôle : actions de l'utilisateur ; tutoriel : gestes par défaut (les étapes les enseignent) + aperçu des actions choisies
+let gestures = MODE === 'control' ? createGestures({ map: cfg.map, ...engineOpts() }) : createGestures({ map: DEFAULT_MAP, ...engineOpts() });
+let preview = MODE === 'control' ? null : createGestures({ map: cfg.map, ...engineOpts() });
+function rebuild() {
+  if (MODE === 'control') { for (const ev of gestures.reset()) desktop.hands.input(ev); gestures = createGestures({ map: cfg.map, ...engineOpts() }); }
+  else { gestures = createGestures({ map: DEFAULT_MAP, ...engineOpts() }); preview = createGestures({ map: cfg.map, ...engineOpts() }); }
+}
+// réglages modifiés dans une autre fenêtre (tutoriel / configuration) : appliqués immédiatement
+window.addEventListener('storage', (e) => { if (e.key === 'jv-gestures') { cfg = loadConfig(); rebuild(); if (MODE !== 'control') { renderGestureList(); renderOpts(); } } });
 let model = null;
 let lastVideoTime = -1;
 async function boot() {
@@ -104,15 +118,17 @@ function frame(lm, t) {
   const { events, status } = gestures.update(lm, t);
   draw(lm, status);
   if (MODE === 'control') control(events, status);
-  else tutorial(events, status, lm, t);
+  else { tutorial(events, status, lm, t); livePreview(lm, t); }
 }
 if (MODE === 'tuto') window.__hands = { frame }; // tests du tutoriel avec des mains synthétiques (aucun effet sur le PC)
 
 // ---------------------------------------------------------------- mode contrôle (vraie souris)
+let firedTimer = null;
 function control(events, status) {
   for (const ev of events) {
     if (ev.k === 'pause') { desktop.hands.notify(ev.paused ? 'pause' : 'resume'); continue; }
-    desktop.hands.input(ev);
+    if (ev.k === 'fired') { showFired(ev); continue; }
+    desktop.hands.input(ev); // souris, raccourci (liste blanche dans l'appli), commande JARVIS, arrêt
   }
   const box = $('#ctl');
   box.classList.toggle('paused', !!status.paused);
@@ -120,6 +136,15 @@ function control(events, status) {
   say(status.hand ? LABEL[status.mode] || '' : status.paused ? LABEL.paused : 'Montre ta main');
 }
 desktop?.hands?.onStop?.(() => { for (const ev of gestures.reset()) desktop.hands.input(ev); });
+/** Affiche brièvement l'action déclenchée (mini-fenêtre). */
+function showFired(ev) {
+  if (['click', 'right', 'middle'].includes(ev.a)) return; // trop fréquent pour l'afficher
+  let tag = $('#ctl .ctl-fired');
+  if (!tag) { tag = document.createElement('div'); tag.className = 'ctl-fired'; $('#ctl').append(tag); }
+  tag.textContent = `${GNAME[ev.g]?.icon || ''} ${ACTION[ev.a]?.label || ev.a}`;
+  tag.hidden = false;
+  clearTimeout(firedTimer); firedTimer = setTimeout(() => { tag.hidden = true; }, 1400);
+}
 
 // ---------------------------------------------------------------- tutoriel (curseur d'entraînement)
 const STEPS = [
@@ -168,7 +193,7 @@ function tutorial(events, status, lm, tNow = performance.now()) {
   document.querySelectorAll('.hot').forEach((e) => e.classList.remove('hot'));
   const el = under(cx, cy);
   el?.classList.add('hot');
-  say(status.hand ? `${LABEL[status.mode] || ''}${status.fist ? ` ${Math.round(status.fist * 100)} %` : ''}` : status.paused ? LABEL.paused : 'Montre ta main');
+  say(status.hand ? `${status.gesture && POSE_ICON[status.gesture] ? `${POSE_ICON[status.gesture]} ` : ''}${LABEL[status.mode] || ''}${status.hold != null && status.hold < 1 ? ` ${Math.round(status.hold * 100)} %` : ''}` : status.paused ? LABEL.paused : 'Montre ta main');
   // étape 1 : main visible 1 s
   if (step === 0) { if (lm) { handSince ||= tNow; if (tNow - handSince > 1000) next(); } else handSince = 0; }
   // étape 2 : survol de la cible 0,6 s
@@ -177,10 +202,81 @@ function tutorial(events, status, lm, tNow = performance.now()) {
     if (ev.k === 'd' && ev.b === 'l' && el?.id === 'tg-click' && step === 2) { $('#tg-click').classList.add('done'); $('#tg-click').textContent = 'Cliqué ✔'; next(); }
     if (ev.k === 'd' && ev.b === 'r' && el?.id === 'tg-right' && step === 3) { $('#tg-right').classList.add('done'); next(); }
     if (ev.k === 's') { list.scrollTop -= ev.n * 24; if (step === 4 && (scrolled += Math.abs(ev.n)) >= 6) next(); }
-    if (ev.k === 'p') { page = Math.max(0, Math.min(2, page + (ev.keys === 'alt+right' ? 1 : -1))); showPage(); if (step === 5) next(); }
+    if (ev.k === 'p' && /^alt\+(left|right)$/.test(ev.keys)) { page = Math.max(0, Math.min(2, page + (ev.keys === 'alt+right' ? 1 : -1))); showPage(); if (step === 5) next(); }
     if (ev.k === 'pause') { if (step === 6 && ++paused2 >= 2) next(); else if (step === 6 && ev.paused) say('En pause ✔ — refais un poing 1 s pour reprendre'); }
   }
 }
 
-if (MODE === 'tuto') { renderSteps(); listCams().catch(() => {}); }
+// ---------------------------------------------------------------- onglets
+document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.addEventListener('click', () => showTab(b.dataset.tab)));
+function showTab(id) {
+  document.querySelectorAll('.tabs [data-tab]').forEach((b) => b.classList.toggle('on', b.dataset.tab === id));
+  document.querySelectorAll('[data-pane]').forEach((p) => { p.hidden = p.dataset.pane !== id; });
+}
+
+// ---------------------------------------------------------------- onglet « Gestes & actions »
+const rows = {};
+function renderGestureList() {
+  const box = $('#g-list'); if (!box) return;
+  box.replaceChildren();
+  for (const g of GESTURES) {
+    const row = document.createElement('div'); row.className = 'g-row'; rows[g.id] = row;
+    const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = g.icon;
+    const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = g.label;
+    const how = document.createElement('small'); how.textContent = g.how; nm.append(how);
+    const sel = document.createElement('select'); sel.setAttribute('aria-label', `Action pour : ${g.label}`);
+    let group = null;
+    for (const a of actionsFor(g)) {
+      if (a.group !== group?.label) { group = document.createElement('optgroup'); group.label = a.group; sel.append(group); }
+      group.append(new Option(a.label, a.id));
+    }
+    sel.value = cfg.map[g.id];
+    sel.onchange = () => { cfg.map[g.id] = sel.value; saveConfig(cfg); rebuild(); };
+    row.append(ic, nm, sel); box.append(row);
+  }
+}
+$('#g-reset')?.addEventListener('click', () => { cfg.map = { ...DEFAULT_MAP }; saveConfig(cfg); rebuild(); renderGestureList(); });
+let fireTimer = null;
+function livePreview(lm, t) {
+  if (!preview) return;
+  const { events, status } = preview.update(lm, t);
+  const live = status.gesture === 'three' ? null : status.gesture;
+  for (const [id, row] of Object.entries(rows)) row.classList.toggle('live', id === live || (status.mode === 'move' && id === 'v_move'));
+  for (const ev of events) {
+    if (ev.k !== 'fired' && ev.k !== 'pause') continue;
+    const id = ev.k === 'pause' ? Object.keys(cfg.map).find((g) => cfg.map[g] === 'pause') : ev.g;
+    const label = ev.k === 'pause' ? (ev.paused ? 'Pause' : 'Reprise') : ACTION[ev.a]?.label;
+    const box = $('#g-fired'); box.hidden = false; box.textContent = `${GNAME[id]?.icon || ''} ${GNAME[id]?.label || id} → ${label}`;
+    rows[id]?.classList.add('fire');
+    clearTimeout(fireTimer); fireTimer = setTimeout(() => { Object.values(rows).forEach((r) => r.classList.remove('fire')); }, 900);
+  }
+}
+
+// ---------------------------------------------------------------- onglet « Réglages »
+const OPT_UI = [
+  ['o-zone', 'zoneSize', (v) => `${Math.round((0.64 / v) * 100)} %`, true],
+  ['o-smooth', 'smoothing', (v) => (v < 1 ? 'fort' : v > 2.5 ? 'faible' : 'moyen')],
+  ['o-pinch', 'pinch', (v) => (v > 0.4 ? 'très sensible' : v < 0.28 ? 'peu sensible' : 'normale')],
+  ['o-hold', 'holdMs', (v) => `${(v / 1000).toFixed(2).replace('.', ',')} s`],
+  ['o-scroll', 'scrollGain', (v) => `${Math.round((v / 40) * 100)} %`],
+];
+function renderOpts() {
+  for (const [id, key, fmt, invert] of OPT_UI) {
+    const el = $(`#${id}`); if (!el) continue;
+    // vitesse du curseur : une petite zone = curseur rapide, on inverse donc le curseur visuel
+    el.value = invert ? (0.3 + 0.9 - cfg.opts[key]) : cfg.opts[key];
+    $(`#${id}-v`).textContent = `— ${fmt(cfg.opts[key])}`;
+    el.oninput = () => { const v = Number(el.value); cfg.opts[key] = invert ? +(0.3 + 0.9 - v).toFixed(2) : v; $(`#${id}-v`).textContent = `— ${fmt(cfg.opts[key])}`; };
+    el.onchange = () => { saveConfig(cfg); rebuild(); };
+  }
+  const m = $('#o-mirror'); if (m) { m.checked = cfg.opts.mirror; m.onchange = () => { cfg.opts.mirror = m.checked; saveConfig(cfg); rebuild(); }; }
+}
+$('#o-reset')?.addEventListener('click', () => { cfg.opts = { ...DEFAULT_OPTS }; saveConfig(cfg); rebuild(); renderOpts(); });
+
+if (MODE === 'tuto') {
+  renderSteps(); renderGestureList(); renderOpts(); listCams().catch(() => {});
+  const tab = location.hash.slice(1);
+  if (['gestes', 'reglages'].includes(tab)) showTab(tab);
+}
+window.addEventListener('hashchange', () => { const t = location.hash.slice(1); if (['tuto', 'gestes', 'reglages'].includes(t)) showTab(t); });
 boot();

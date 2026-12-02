@@ -206,8 +206,11 @@ function onVoiceEvent(kind) {
     if (!autoShown) return;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => { if (autoShown && !win.isFocused()) { endAutoShow(); win.hide(); } }, 3000);
-  } else if (kind === 'front') {
-    bringToFront(); // double clap
+  } else if (kind === 'clap' || kind === 'clap-speaking' || kind === 'front') {
+    // Double clap : appli visible -> elle se ferme (repart en arrière-plan) ; cachée -> elle passe au premier plan.
+    // S'il parlait, la page l'a déjà fait taire : on ne la fait alors pas réapparaître.
+    if (win.isVisible() && !win.isMinimized()) { endAutoShow(); win.hide(); }
+    else if (kind !== 'clap-speaking') bringToFront();
   } else if (kind === 'mic-on' || kind === 'mic-off') {
     micOn = kind === 'mic-on';
     tray?.setToolTip(`JARVIS v${APP_VERSION} — ${micOn ? 'à l’écoute (« Jarvis »)' : 'micro coupé'}`);
@@ -239,9 +242,9 @@ function handsState() {
   refreshTray();
   return s;
 }
-function openHands(mode) {
+function openHands(mode, tab = '') {
   if (handsWin && !handsWin.isDestroyed()) {
-    if (handsMode === mode) { handsWin.show(); return handsState(); }
+    if (handsMode === mode) { if (tab) handsWin.loadURL(`${SERVER_URL}/hands/?mode=${mode}#${tab}`); handsWin.show(); handsWin.focus(); return handsState(); }
     closeHands();
   }
   if (mode === 'control' && isPaused()) {
@@ -256,7 +259,7 @@ function openHands(mode) {
     : new BrowserWindow({ ...common, width: 1100, height: 720, minWidth: 700, minHeight: 520, title: 'JARVIS — Tutoriel des gestes' });
   handsMode = mode;
   if (mode === 'control') { handsWin.setAlwaysOnTop(true, 'screen-saver'); handsWin.setIgnoreMouseEvents(true); }
-  handsWin.loadURL(`${SERVER_URL}/hands/?mode=${mode}`);
+  handsWin.loadURL(`${SERVER_URL}/hands/?mode=${mode}${tab ? `#${tab}` : ''}`);
   handsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
   handsWin.webContents.on('will-navigate', (e) => e.preventDefault());
   const me = handsWin;
@@ -320,6 +323,7 @@ function refreshTray() {
     { label: micOn ? 'Couper le micro (Ctrl+Alt+J)' : 'Réactiver le micro (Ctrl+Alt+J)', click: toggleMic },
     { label: handsMode === 'control' ? 'Arrêter le contrôle par les mains (Ctrl+Alt+H)' : 'Contrôler le PC avec les mains (Ctrl+Alt+H)', click: toggleHands },
     { label: 'Tutoriel des gestes (webcam)', click: () => openHands('tuto') },
+    { label: 'Configurer les gestes…', click: () => openHands('tuto', 'gestes') },
     {
       label: 'Afficher JARVIS quand on l’appelle', type: 'checkbox', checked: prefs.popOnWake,
       click: (i) => { prefs.popOnWake = i.checked; savePrefs(); },
@@ -383,6 +387,7 @@ ipcMain.handle('jarvis:set-autonomy', (_e, v) => {
 ipcMain.handle('jarvis:hands', (e, op) => {
   if (!String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/`)) throw new Error('Origine non autorisée.');
   if (op === 'tuto') return openHands('tuto');
+  if (op === 'config') return openHands('tuto', 'gestes');
   if (op === 'start') return openHands('control');
   if (op === 'stop') return closeHands();
   if (op === 'toggle') return toggleHands();
@@ -390,11 +395,24 @@ ipcMain.handle('jarvis:hands', (e, op) => {
 });
 // Gestes -> agent local (uniquement depuis la fenêtre caméra en mode contrôle)
 const HAND_EV = new Set(['m', 'd', 'u', 's', 'p']);
+// Liste blanche des raccourcis qu'un geste peut envoyer (= catalogue web/js/gesture-actions.js ; vérifié par test-gestures.js).
+const HAND_KEYS = new Set(['alt+left', 'alt+right', 'f5', 'ctrl+tab', 'ctrl+shift+tab', 'ctrl+t', 'ctrl+w', 'ctrl+shift+t', 'pageup', 'pagedown', 'home', 'end', 'ctrl+=', 'ctrl+-', 'ctrl+0', 'f11', 'alt+tab', 'win+tab', 'win+d', 'win+up', 'win+down', 'win+left', 'win+right', 'alt+f4', 'enter', 'escape', 'space', 'ctrl+c', 'ctrl+v', 'ctrl+x', 'ctrl+z', 'ctrl+y', 'ctrl+a', 'ctrl+s', 'win+shift+s', 'playpause', 'nexttrack', 'prevtrack', 'volumeup', 'volumedown', 'volumemute']);
 ipcMain.on('jarvis:hands-input', (e, ev) => {
-  if (handsMode !== 'control' || !fromHandsWin(e) || !ev || !HAND_EV.has(ev.k)) return;
-  if (ev.k === 'p' && !['alt+left', 'alt+right'].includes(ev.keys)) return; // seuls les raccourcis de page sont permis
+  if (handsMode !== 'control' || !fromHandsWin(e) || !ev) return;
+  if (ev.k === 'jarvis') return handJarvis(String(ev.a));
+  if (ev.k === 'stop') return closeHands();
+  if (!HAND_EV.has(ev.k)) return;
+  if (ev.k === 'p' && !HAND_KEYS.has(ev.keys)) return; // aucun autre raccourci que ceux du catalogue
+  if ((ev.k === 'd' || ev.k === 'u') && !['l', 'r', 'm'].includes(ev.b)) return;
   children.agent?.connected && children.agent.send({ t: 'hand', ev: { k: ev.k, x: ev.x, y: ev.y, b: ev.b, n: ev.n, keys: ev.keys } });
 });
+/** Actions « JARVIS » déclenchées par un geste. */
+function handJarvis(a) {
+  if (a === 'show') return bringToFront();
+  if (a === 'hide') { endAutoShow(); return win?.hide(); }
+  if (a === 'mic') return toggleMic();
+  if (a === 'listen' || a === 'mute') { try { win?.webContents.send('jarvis:gesture', a); } catch {} }
+}
 ipcMain.on('jarvis:hands-evt', (e, kind, msg) => {
   if (!fromHandsWin(e)) return;
   if (kind === 'error') {

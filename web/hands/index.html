@@ -24,14 +24,45 @@
     </header>
     <div class="t-grid">
       <section class="panel t-steps">
-        <h3>Tutoriel <span class="muted" id="t-count"></span></h3>
-        <ol id="steps"></ol>
-        <p class="muted small">Ici, rien ne bouge sur ton PC : le curseur 🔵 est un curseur d'entraînement. Place-toi à 50 cm – 1 m de la caméra, bien éclairé, la main face à l'écran.</p>
-        <div class="row wrap">
-          <button class="btn" id="t-skip" type="button">Passer l'étape</button>
-          <button class="btn primary" id="t-start" type="button" hidden>Activer le contrôle du PC</button>
+        <nav class="tabs" role="tablist">
+          <button type="button" role="tab" data-tab="tuto" class="on">Tutoriel</button>
+          <button type="button" role="tab" data-tab="gestes">Gestes &amp; actions</button>
+          <button type="button" role="tab" data-tab="reglages">Réglages</button>
+        </nav>
+        <div data-pane="tuto">
+          <h3>Tutoriel <span class="muted" id="t-count"></span></h3>
+          <ol id="steps"></ol>
+          <p class="muted small">Ici, rien ne bouge sur ton PC : le curseur 🔵 est un curseur d'entraînement. Place-toi à 50 cm – 1 m de la caméra, bien éclairé, la main face à l'écran.</p>
+          <div class="row wrap">
+            <button class="btn" id="t-skip" type="button">Passer l'étape</button>
+            <button class="btn primary" id="t-start" type="button" hidden>Activer le contrôle du PC</button>
+          </div>
+          <p class="muted small" id="t-nodesk" hidden>Le contrôle du PC se fait depuis l'appli de bureau JARVIS (sur le PC où est branchée la webcam). Ce tutoriel fonctionne partout.</p>
         </div>
-        <p class="muted small" id="t-nodesk" hidden>Le contrôle du PC se fait depuis l'appli de bureau JARVIS (sur le PC où est branchée la webcam). Ce tutoriel fonctionne partout.</p>
+        <div data-pane="gestes" hidden>
+          <h3>Gestes &amp; actions</h3>
+          <p class="muted small">Choisis l'action de chaque geste. Fais le geste devant la caméra : sa ligne s'allume et l'action qu'il déclencherait s'affiche (rien n'est exécuté ici). Enregistré automatiquement, appliqué tout de suite.</p>
+          <div id="g-fired" class="g-fired" hidden></div>
+          <div id="g-list" class="g-list"></div>
+          <div class="row wrap"><button class="btn" id="g-reset" type="button">Actions par défaut</button></div>
+        </div>
+        <div data-pane="reglages" hidden>
+          <h3>Réglages</h3>
+          <label>Vitesse du curseur <span class="muted" id="o-zone-v"></span>
+            <input type="range" id="o-zone" min="0.3" max="0.9" step="0.02" style="padding:0"></label>
+          <p class="muted small">Plus rapide = petits mouvements de la main pour traverser l'écran.</p>
+          <label>Lissage du curseur <span class="muted" id="o-smooth-v"></span>
+            <input type="range" id="o-smooth" min="0.3" max="4" step="0.1" style="padding:0"></label>
+          <p class="muted small">Plus de lissage = curseur plus stable mais un peu moins réactif.</p>
+          <label>Sensibilité du pincement <span class="muted" id="o-pinch-v"></span>
+            <input type="range" id="o-pinch" min="0.2" max="0.5" step="0.01" style="padding:0"></label>
+          <label>Durée pour les poses tenues <span class="muted" id="o-hold-v"></span>
+            <input type="range" id="o-hold" min="250" max="2000" step="50" style="padding:0"></label>
+          <label>Vitesse de défilement <span class="muted" id="o-scroll-v"></span>
+            <input type="range" id="o-scroll" min="10" max="120" step="5" style="padding:0"></label>
+          <label class="check"><input type="checkbox" id="o-mirror"> Effet miroir (main droite = côté droit de l'écran)</label>
+          <div class="row wrap"><button class="btn" id="o-reset" type="button">Réglages par défaut</button></div>
+        </div>
       </section>
       <section class="panel t-stage" id="stage">
         <canvas id="view"></canvas>

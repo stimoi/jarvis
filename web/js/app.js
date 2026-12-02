@@ -291,10 +291,22 @@ let lastClap = 0;
 function onDoubleClap() {
   if (!S.prefs.clap || Date.now() - lastClap < 1500) return;
   lastClap = Date.now();
+  // Il parle : le double clap lui coupe la parole.
+  const speaking = S.phase === 'speaking';
+  if (speaking) stopSpeaking();
   beep(1180, 0.07, 0.05); setTimeout(() => beep(1480, 0.09, 0.05), 90);
-  if (S.prefs.debug) $('#heard').textContent = '👏👏 double clap';
-  if (desktop) winEvent('front');
-  else document.body.animate?.([{ filter: 'brightness(1.6)' }, { filter: 'none' }], { duration: 400 });
+  if (S.prefs.debug) $('#heard').textContent = `👏👏 double clap${speaking ? ' (silence)' : ''}`;
+  // Appli de bureau : fenêtre visible -> fermée (arrière-plan) ; cachée -> premier plan (sauf si le clap servait à le faire taire).
+  if (desktop) winEvent(speaking ? 'clap-speaking' : 'clap');
+  else if (!speaking) document.body.animate?.([{ filter: 'brightness(1.6)' }, { filter: 'none' }], { duration: 400 });
+}
+/** Actions JARVIS déclenchées par un geste de la main (contrôle par webcam). */
+function onGestureAction(a) {
+  if (a === 'mute') { stopSpeaking(); if (S.busy || S.phase === 'thinking') S.silent = true; beep(520, 0.12, 0.04); return; }
+  if (a === 'listen') {
+    if (S.voiceMode === 'off') { addMsg('sys', 'Micro coupé : réactive-le pour parler à JARVIS.'); return; }
+    stopSpeaking(); beep(990, 0.1); winEvent('wake'); enterListening(9000);
+  }
 }
 
 // ---------------------------------------------------------------- appli de bureau : fenêtre affichée seulement quand on appelle JARVIS
@@ -464,7 +476,7 @@ function connectWs() {
 const wsSend = (m) => S.ws?.readyState === 1 && S.ws.send(JSON.stringify(m));
 const remote = createRemote({ send: wsSend, getAgent: () => S.agents[S.agents.length - 1] });
 window.__remote = remote; // utile pour les tests et le dépannage dans la console
-window.__voice = { handleTranscript: (t) => handleTranscript(t), speak: (t) => speak(t), state: S, setPhase: (p) => setPhase(p), setVoice: (m) => setVoice(m) };
+window.__voice = { clap: () => onDoubleClap(), handleTranscript: (t) => handleTranscript(t), speak: (t) => speak(t), state: S, setPhase: (p) => setPhase(p), setVoice: (m) => setVoice(m) };
 setInterval(() => S.ws?.readyState === 1 && S.ws.send('ping'), 25000);
 
 function onWs(m) {
@@ -623,6 +635,7 @@ async function enterApp() {
       pairHooked = true;
       desktop.onRevoked?.(() => { if (S.token) logout(); });
       desktop.onToggleMic?.(() => toggleMic()); // menu de l'icône ou raccourci Ctrl+Alt+J
+      desktop.onGesture?.((a) => onGestureAction(a)); // geste de la main -> « écoute » / « tais-toi »
       watchWebcams();
     }
   }
@@ -803,6 +816,7 @@ async function loadHands() {
 }
 $('#hands-cam').onchange = (e) => store.set('jv-cam', e.target.value);
 $('#btn-hands-tuto').onclick = () => { if (handsApi) handsApi.tuto(); else window.open('/hands/?mode=tuto', '_blank', 'noopener'); };
+$('#btn-hands-config').onclick = () => { if (handsApi?.config) handsApi.config(); else window.open('/hands/?mode=tuto#gestes', '_blank', 'noopener'); };
 $('#btn-hands').onclick = async () => { const s = await handsApi.toggle(); handsOn = !!s?.on; renderHands(); };
 handsApi?.onState((s) => { handsOn = !!s?.on; renderHands(); });
 handsApi?.state().then((s) => { handsOn = !!s?.on; }).catch(() => {});

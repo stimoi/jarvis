@@ -169,7 +169,7 @@
     <label class="check"><input type="checkbox" id="set-follow"> Mode conversation (pas besoin de redire « Jarvis »)</label>
     <label class="check"><input type="checkbox" id="set-voiceok"> Valider par la voix les actions « risquées » (jamais les « dangereuses »)</label>
     <label class="check"><input type="checkbox" id="set-debug"> Afficher ce que Jarvis entend</label>
-    <label class="check"><input type="checkbox" id="set-clap"> Double clap 👏👏 : afficher JARVIS au premier plan</label>
+    <label class="check"><input type="checkbox" id="set-clap"> Double clap 👏👏 : afficher / fermer JARVIS, le faire taire</label>
     <label>Profondeur de la voix
       <input type="range" id="set-depth" min="0.78" max="1" step="0.01" style="padding:0">
     </label>
@@ -188,10 +188,11 @@
     </div>
     <div id="set-hands">
       <h3>Contrôle par les mains (webcam) <span class="muted" id="hands-state"></span></h3>
-      <p class="muted">Pilote le PC avec les gestes, comme un casque Meta Quest : main ouverte = curseur, pincer pouce + index = clic, « V » = défiler, poing 1 s = pause. La vidéo est analysée sur ce PC, rien n'est envoyé sur Internet.</p>
+      <p class="muted">Pilote le PC avec les gestes, comme un casque Meta Quest : main ouverte = curseur, pincer pouce + index = clic, « V » = défiler, poing 1 s = pause. 18 gestes reconnus, chacun associable à l'action de ton choix (souris, raccourcis, multimédia, JARVIS…). La vidéo est analysée sur ce PC, rien n'est envoyé sur Internet.</p>
       <label id="hands-cam-wrap" hidden>Webcam <select id="hands-cam"></select></label>
       <div class="row wrap" style="margin-top:6px">
         <button class="btn" id="btn-hands-tuto" type="button">Tutoriel</button>
+        <button class="btn" id="btn-hands-config" type="button">Configurer les gestes</button>
         <button class="btn primary" id="btn-hands" type="button" hidden>Activer</button>
       </div>
       <p class="muted" id="hands-note"></p>

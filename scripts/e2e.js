@@ -10,7 +10,7 @@ import { startMockAi } from './mock-ai.js';
 
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..');
 const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'jarvis-e2e-'));
-const PORT = 8790, AI_PORT = 8899;
+const PORT = Number(process.env.E2E_PORT) || 8790, AI_PORT = Number(process.env.E2E_AI_PORT) || 8899; // E2E_PORT si 8790 est déjà pris
 const TARGET = process.env.E2E_TARGET === 'worker' || process.argv.includes('--worker') ? 'worker' : 'node'; // node = serveur local ; worker = wrangler dev
 const base = `http://127.0.0.1:${PORT}`;
 const children = [];
