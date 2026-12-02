@@ -54,6 +54,42 @@ export function findWake(text, maxWords = 5) {
 const HALLUC = /^(merci( beaucoup)?( d'avoir regard[ée].*)?|sous-?titr.*|amara\.org.*|à bientôt.*|\.+|…|thanks for watching.*|you)$/i;
 export const isHallucination = (t) => HALLUC.test(t.trim().replace(/[!?.]+$/, ''));
 
+// ---------- Double clap ----------
+/**
+ * Détecte deux claquements de mains rapprochés à partir de l'énergie par tranche de 20 ms.
+ * Un clap = montée brutale très au-dessus du bruit de fond puis retombée en moins de 100 ms
+ * (la parole ou la musique restent fortes plus longtemps : rejetées).
+ */
+export class ClapDetector {
+  constructor(onDouble, o = {}) {
+    this.onDouble = onDouble;
+    this.o = { minRms: 0.05, ratio: 7, onset: 0.4, decay: 0.3, minGap: 120, maxGap: 750, ...o };
+    this.bg = 0.01; this.prev = 0; this.cand = null; this.last = -1e9; this.hold = 0;
+  }
+  feed(rms, t) {
+    const o = this.o;
+    if (this.cand) {
+      const c = this.cand;
+      if (t - c.t <= FRAME_MS) c.e = Math.max(c.e, rms); // le pic peut tomber sur la tranche suivante
+      else if (t - c.t >= 100) {
+        // 100 ms après le début : l'énergie doit être retombée
+        this.cand = null;
+        if (rms < c.e * o.decay) this.#clap(c.t);
+        this.hold = t + 60;
+      } else if (rms > c.e * 0.85 && t - c.t > 40) { this.cand = null; this.hold = t + 200; } // son qui dure : pas un clap
+    } else if (t >= this.hold && rms > Math.max(o.minRms, this.bg * o.ratio) && this.prev < rms * o.onset) {
+      this.cand = { t, e: rms };
+    }
+    if (!this.cand && rms < this.bg * 3) this.bg = this.bg * 0.97 + Math.max(rms, 0.002) * 0.03;
+    this.prev = rms;
+  }
+  #clap(t) {
+    const gap = t - this.last;
+    if (gap >= this.o.minGap && gap <= this.o.maxGap) { this.last = -1e9; this.onDouble(); }
+    else this.last = t;
+  }
+}
+
 // ---------- Capture + VAD ----------
 export class VoiceInput {
   /**
@@ -61,6 +97,7 @@ export class VoiceInput {
    */
   constructor(cb) {
     this.cb = cb;
+    this.clap = cb.onDoubleClap ? new ClapDetector(() => cb.onDoubleClap()) : null;
     this.running = false;
     this.paused = false;
     this.endSilenceMs = 750;
@@ -146,6 +183,8 @@ export class VoiceInput {
     let s = 0;
     for (let i = 0; i < f.length; i++) s += f[i] * f[i];
     const rms = Math.sqrt(s / f.length);
+    this.t = (this.t || 0) + FRAME_MS;
+    this.clap?.feed(rms, this.t); // double clap : actif même pendant que JARVIS parle
     this.level = this.level * 0.8 + rms * 0.2;
     this.cb.onLevel?.(this.paused ? 0 : this.level);
     if (this.paused) return;

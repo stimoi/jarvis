@@ -42,6 +42,15 @@ Pour ajouter une clé de secours : Réglages → « IA de secours » (clé test�
 - **Boîte mail** (appli de bureau → Réglages) : IMAP/SMTP avec **mot de passe d'application** ; identifiants chiffrés par Windows (DPAPI) sur le PC, jamais envoyés au site. Lire = niveau « modéré » ; **envoyer un mail demande toujours ta validation**. Le contenu des mails est traité comme une donnée, jamais comme une instruction.
 - **Messages** : Telegram (bot) et Discord (webhook), même coffre chiffré, **validation obligatoire** à chaque envoi.
 
+## Double clap et contrôle par les mains (webcam)
+
+- **Double clap 👏👏** : deux claquements de mains rapprochés (0,15 à 0,75 s) mettent JARVIS au premier plan. Détection locale sur le micro déjà ouvert (montée brutale puis retombée en moins de 100 ms ; la parole et la musique sont rejetées). Désactivable : Réglages → « Double clap ». Ne fonctionne que si le micro est actif.
+- **Contrôle par les mains** (appli de bureau, comme un Meta Quest) : la webcam est analysée **dans l'appli** (MediaPipe Hand Landmarker, fichiers servis par le site dans `web/vendor/mediapipe`, rien n'est envoyé sur Internet) et l'agent local pilote la souris.
+  - main ouverte = curseur · pincer pouce + index = clic (maintenir = glisser) · pouce + majeur = clic droit · « V » + monter/descendre = défiler · 3 doigts + balayage = page précédente/suivante · poing fermé 1 s = pause/reprise.
+  - Marche/arrêt : Réglages, menu de l'icône, **Ctrl+Alt+H** (arrêt d'urgence) ou « Jarvis, mains ». Une mini-fenêtre caméra reste visible en bas à droite tant que c'est actif (elle ne capte pas la souris). L'interrupteur « Suspendre le contrôle du PC » bloque aussi les mains.
+  - **Tutoriel** interactif (Réglages → Tutoriel, ou `/hands/?mode=tuto`) : curseur d'entraînement, rien ne bouge sur le PC. Quand une webcam est branchée, JARVIS propose le tutoriel et l'activation.
+  - Moteur de gestes : `web/js/gestures.js` (testé : `npm run test:gestures`) ; double clap : `ClapDetector` dans `web/js/wake.js` (`npm run test:clap`).
+
 ## Écran à distance (voir et piloter le PC, pensé pour le téléphone)
 
 Quand un PC est connecté, le bouton **🖥** du chat ouvre son écran **en direct**, en plein écran (et en paysage automatiquement sur téléphone).

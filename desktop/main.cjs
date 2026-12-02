@@ -109,6 +109,7 @@ function startChild(name, script) {
   children[name] = child;
   if (isAgent) {
     child.on('message', (m) => {
+      if (m?.t === 'hand-refused') { closeHands(); tray?.displayBalloon?.({ title: 'JARVIS', content: 'Contrôle du PC suspendu : les mains ne peuvent pas piloter la souris.', iconType: 'warning' }); return; }
       if (m?.t === 'acct-reply') { const w = acctWaiters.get(m.id); if (w) { acctWaiters.delete(m.id); m.ok ? w.resolve(m.result) : w.reject(new Error(m.error || 'Échec')); } return; }
       if (m?.t === 'revoked') {
         // PC retiré du compte : on oublie le jeton mort, l'interface web ré-associe aussitôt ce PC (ou à la prochaine connexion).
@@ -125,7 +126,7 @@ function startChild(name, script) {
       if (m.cmd === 'update') installNow().catch((e) => ulog(`installNow : ${e.message}`));
       else updater.check({ download: prefs.autoUpdate }).catch(() => {});
     });
-    child.on('spawn', () => { if (updater) setTimeout(() => child.connected && child.send({ t: 'upd', state: publicState(updater.state) }), 1500); });
+    child.on('spawn', () => { if (handsMode === 'control') setTimeout(() => child.connected && child.send({ t: 'hand-on', on: true }), 800); if (updater) setTimeout(() => child.connected && child.send({ t: 'upd', state: publicState(updater.state) }), 1500); });
   }
   child.on('error', (e) => {
     if (!isAgent && !quitting) dialog.showErrorBox('JARVIS', `Impossible de lancer Node.js (${e.message}). Installez Node 22+ (https://nodejs.org).`);
@@ -205,6 +206,8 @@ function onVoiceEvent(kind) {
     if (!autoShown) return;
     clearTimeout(hideTimer);
     hideTimer = setTimeout(() => { if (autoShown && !win.isFocused()) { endAutoShow(); win.hide(); } }, 3000);
+  } else if (kind === 'front') {
+    bringToFront(); // double clap
   } else if (kind === 'mic-on' || kind === 'mic-off') {
     micOn = kind === 'mic-on';
     tray?.setToolTip(`JARVIS v${APP_VERSION} — ${micOn ? 'à l’écoute (« Jarvis »)' : 'micro coupé'}`);
@@ -212,6 +215,72 @@ function onVoiceEvent(kind) {
   }
 }
 const toggleMic = () => { if (win && !win.isDestroyed()) win.webContents.send('jarvis:toggle-mic'); };
+
+/** Met JARVIS au premier plan (double clap) : Windows refuse souvent qu'une appli en arrière-plan prenne le focus,
+ *  d'où le passage temporaire « toujours au-dessus ». */
+function bringToFront() {
+  if (!win || win.isDestroyed()) createWindow();
+  endAutoShow();
+  if (win.isMinimized()) win.restore();
+  win.setAlwaysOnTop(true, 'screen-saver');
+  win.show(); win.moveTop(); win.focus();
+  setTimeout(() => { if (win && !win.isDestroyed()) win.setAlwaysOnTop(false); }, 400);
+}
+
+// ---------------------------------------------------------------- contrôle du PC avec les mains (webcam)
+// La page /hands/ analyse la webcam (MediaPipe, dans l'appli) et envoie des gestes -> l'agent local pilote la souris.
+//  • tutoriel : fenêtre normale, curseur d'entraînement (rien ne bouge sur le PC)
+//  • contrôle : mini-fenêtre caméra toujours visible, « traversée » par la souris (elle ne capte aucun clic)
+let handsWin = null;
+let handsMode = '';
+function handsState() {
+  const s = { on: handsMode === 'control', tuto: handsMode === 'tuto' };
+  try { if (win && !win.isDestroyed()) win.webContents.send('jarvis:hands-state', s); } catch {}
+  refreshTray();
+  return s;
+}
+function openHands(mode) {
+  if (handsWin && !handsWin.isDestroyed()) {
+    if (handsMode === mode) { handsWin.show(); return handsState(); }
+    closeHands();
+  }
+  if (mode === 'control' && isPaused()) {
+    tray?.displayBalloon?.({ title: 'JARVIS', content: 'Contrôle du PC suspendu (menu de l’icône) : les mains ne peuvent pas piloter la souris.', iconType: 'warning' });
+    return handsState();
+  }
+  const { screen } = require('electron');
+  const wa = screen.getPrimaryDisplay().workArea;
+  const common = { backgroundColor: '#010812', icon: ICON, autoHideMenuBar: true, webPreferences: { preload: path.join(__dirname, 'preload.cjs'), contextIsolation: true, nodeIntegration: false, sandbox: true, backgroundThrottling: false } };
+  handsWin = mode === 'control'
+    ? new BrowserWindow({ ...common, width: 280, height: 236, x: wa.x + wa.width - 296, y: wa.y + wa.height - 252, frame: false, resizable: false, movable: false, focusable: false, skipTaskbar: true, alwaysOnTop: true, title: 'JARVIS — mains' })
+    : new BrowserWindow({ ...common, width: 1100, height: 720, minWidth: 700, minHeight: 520, title: 'JARVIS — Tutoriel des gestes' });
+  handsMode = mode;
+  if (mode === 'control') { handsWin.setAlwaysOnTop(true, 'screen-saver'); handsWin.setIgnoreMouseEvents(true); }
+  handsWin.loadURL(`${SERVER_URL}/hands/?mode=${mode}`);
+  handsWin.webContents.setWindowOpenHandler(() => ({ action: 'deny' }));
+  handsWin.webContents.on('will-navigate', (e) => e.preventDefault());
+  const me = handsWin;
+  handsWin.on('closed', () => {
+    if (handsWin !== me) return;
+    if (handsMode === 'control') children.agent?.connected && children.agent.send({ t: 'hand-on', on: false });
+    handsWin = null; handsMode = ''; handsState();
+  });
+  if (mode === 'control') children.agent?.connected && children.agent.send({ t: 'hand-on', on: true });
+  return handsState();
+}
+function closeHands() {
+  const w = handsWin;
+  if (!w || w.isDestroyed()) return handsState();
+  if (handsMode === 'control') {
+    try { w.webContents.send('jarvis:hands-stop'); } catch {} // relâche un éventuel clic maintenu
+    children.agent?.connected && children.agent.send({ t: 'hand-on', on: false });
+  }
+  setTimeout(() => { if (!w.isDestroyed()) w.destroy(); }, 150);
+  handsWin = null; handsMode = '';
+  return handsState();
+}
+const toggleHands = () => (handsMode === 'control' ? closeHands() : openHands('control'));
+const fromHandsWin = (e) => handsWin && !handsWin.isDestroyed() && e.sender === handsWin.webContents && String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/hands/`);
 
 /** Démarrage avec Windows, en arrière-plan (--hidden). Réécrit à chaque lancement : le chemin reste juste après une réinstallation. */
 function applyLoginItem() {
@@ -249,6 +318,8 @@ function refreshTray() {
     { label: 'Ouvrir le 2e écran', click: openDash },
     { type: 'separator' },
     { label: micOn ? 'Couper le micro (Ctrl+Alt+J)' : 'Réactiver le micro (Ctrl+Alt+J)', click: toggleMic },
+    { label: handsMode === 'control' ? 'Arrêter le contrôle par les mains (Ctrl+Alt+H)' : 'Contrôler le PC avec les mains (Ctrl+Alt+H)', click: toggleHands },
+    { label: 'Tutoriel des gestes (webcam)', click: () => openHands('tuto') },
     {
       label: 'Afficher JARVIS quand on l’appelle', type: 'checkbox', checked: prefs.popOnWake,
       click: (i) => { prefs.popOnWake = i.checked; savePrefs(); },
@@ -309,6 +380,30 @@ ipcMain.handle('jarvis:set-autonomy', (_e, v) => {
   fs.writeFileSync(AGENT_CONFIG, JSON.stringify(cfg, null, 2), { mode: 0o600 });
   return true;
 });
+ipcMain.handle('jarvis:hands', (e, op) => {
+  if (!String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/`)) throw new Error('Origine non autorisée.');
+  if (op === 'tuto') return openHands('tuto');
+  if (op === 'start') return openHands('control');
+  if (op === 'stop') return closeHands();
+  if (op === 'toggle') return toggleHands();
+  return { on: handsMode === 'control', tuto: handsMode === 'tuto' };
+});
+// Gestes -> agent local (uniquement depuis la fenêtre caméra en mode contrôle)
+const HAND_EV = new Set(['m', 'd', 'u', 's', 'p']);
+ipcMain.on('jarvis:hands-input', (e, ev) => {
+  if (handsMode !== 'control' || !fromHandsWin(e) || !ev || !HAND_EV.has(ev.k)) return;
+  if (ev.k === 'p' && !['alt+left', 'alt+right'].includes(ev.keys)) return; // seuls les raccourcis de page sont permis
+  children.agent?.connected && children.agent.send({ t: 'hand', ev: { k: ev.k, x: ev.x, y: ev.y, b: ev.b, n: ev.n, keys: ev.keys } });
+});
+ipcMain.on('jarvis:hands-evt', (e, kind, msg) => {
+  if (!fromHandsWin(e)) return;
+  if (kind === 'error') {
+    tray?.displayBalloon?.({ title: 'JARVIS — contrôle par les mains', content: String(msg || 'Erreur').slice(0, 200), iconType: 'warning' });
+    if (handsMode === 'control') closeHands();
+  } else if (kind === 'pause' || kind === 'resume') {
+    tray?.setToolTip(`JARVIS v${APP_VERSION} — mains ${kind === 'pause' ? 'en pause' : 'actives'}`);
+  }
+});
 ipcMain.on('jarvis:voice', (e, kind) => {
   if (!String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/`)) return;
   onVoiceEvent(kind);
@@ -361,6 +456,7 @@ app.whenReady().then(async () => {
   if (!process.argv.includes('--hidden')) win.once('ready-to-show', () => win.show());
   // Raccourci global : couper / réactiver le micro.
   try { globalShortcut.register('CommandOrControl+Alt+J', toggleMic); } catch {}
+  try { globalShortcut.register('CommandOrControl+Alt+H', toggleHands); } catch {} // mains : marche / arrêt (sécurité)
 
   if (updater) {
     // Démarrage réussi => la version téléchargée devient « confirmée » ; sinon elle sera abandonnée au 4e lancement raté.

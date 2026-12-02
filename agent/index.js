@@ -205,6 +205,9 @@ function start() {
 // État des mises à jour (venant de l'appli Electron) -> transmis au site pour affichage (PC connecté : version, téléchargement…)
 let lastUpd = null;
 process.on('message', async (m) => {
+  // Contrôle par les mains (webcam de ce PC, analysée dans l'appli) : entrées souris/clavier locales.
+  if (m?.t === 'hand-on') { const ok = remote.local(!!m.on); if (!ok) process.send?.({ t: 'hand-refused', reason: 'pause' }); return; }
+  if (m?.t === 'hand') { remote.input(m.ev); return; }
   if (m?.t === 'acct') {
     // Réglages de la boîte mail / des messageries, demandés par l'appli de bureau : les mots de passe restent sur ce PC (coffre Windows).
     const reply = (r) => process.send?.({ t: 'acct-reply', id: m.id, ...r });

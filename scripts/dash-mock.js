@@ -10,7 +10,8 @@ import { geocode, fetchWeather, buildSchedule, nextEvent, dayKey } from '../shar
 const root = path.resolve(path.dirname(fileURLToPath(import.meta.url)), '..', 'web');
 const port = Number(process.argv[2]) || 8793;
 const TZ = 'Europe/Paris';
-const MIME = { '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
+const HEADERS = fs.readFileSync(path.join(root, '_headers'), 'utf8').split(/\r?\n/).filter((l) => /^\s+\S+:/.test(l)).map((l) => { const i = l.indexOf(':'); return [l.slice(0, i).trim(), l.slice(i + 1).trim()]; });
+const MIME = { '.mjs': 'text/javascript', '.wasm': 'application/wasm', '.task': 'application/octet-stream', '.html': 'text/html', '.js': 'text/javascript', '.css': 'text/css', '.svg': 'image/svg+xml', '.json': 'application/json', '.png': 'image/png' };
 
 const now = Date.now();
 const today = dayKey(now, TZ);
@@ -35,6 +36,7 @@ const server = http.createServer(async (req, res) => {
   if (fs.existsSync(f) && fs.statSync(f).isDirectory()) f = path.join(f, 'index.html');
   if (!fs.existsSync(f)) { res.statusCode = 404; return res.end('404'); }
   res.setHeader('Content-Type', MIME[path.extname(f)] || 'application/octet-stream');
+  for (const [k, v] of HEADERS) res.setHeader(k, v); // mêmes en-têtes de sécurité (CSP…) qu'en production
   res.end(fs.readFileSync(f));
 });
 const wss = new WebSocketServer({ server, path: '/ws', handleProtocols: (p) => [...p][0] });

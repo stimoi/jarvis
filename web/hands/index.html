@@ -1,0 +1,53 @@
+<!doctype html>
+<html lang="fr">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta name="theme-color" content="#010812">
+  <title>JARVIS — Contrôle par les mains</title>
+  <link rel="icon" href="/icons/icon.svg" type="image/svg+xml">
+  <link rel="stylesheet" href="/css/hud.css">
+  <link rel="stylesheet" href="/css/hands.css">
+</head>
+<body>
+  <!-- Mode contrôle : petite fenêtre caméra toujours visible (l'appli la rend « traversable » par la souris) -->
+  <div id="ctl" class="ctl" hidden>
+    <canvas id="ctl-view"></canvas>
+    <div class="ctl-bar"><span class="dot"></span><span id="ctl-state">Démarrage…</span></div>
+  </div>
+
+  <!-- Mode tutoriel -->
+  <main id="tuto" class="tuto" hidden>
+    <header class="t-head">
+      <div class="caps brand">J.A.R.V.I.S · contrôle par les mains</div>
+      <label class="cam-pick">Caméra <select id="cam-select"><option value="">Par défaut</option></select></label>
+    </header>
+    <div class="t-grid">
+      <section class="panel t-steps">
+        <h3>Tutoriel <span class="muted" id="t-count"></span></h3>
+        <ol id="steps"></ol>
+        <p class="muted small">Ici, rien ne bouge sur ton PC : le curseur 🔵 est un curseur d'entraînement. Place-toi à 50 cm – 1 m de la caméra, bien éclairé, la main face à l'écran.</p>
+        <div class="row wrap">
+          <button class="btn" id="t-skip" type="button">Passer l'étape</button>
+          <button class="btn primary" id="t-start" type="button" hidden>Activer le contrôle du PC</button>
+        </div>
+        <p class="muted small" id="t-nodesk" hidden>Le contrôle du PC se fait depuis l'appli de bureau JARVIS (sur le PC où est branchée la webcam). Ce tutoriel fonctionne partout.</p>
+      </section>
+      <section class="panel t-stage" id="stage">
+        <canvas id="view"></canvas>
+        <div id="play" class="play">
+          <div class="target" id="tg-hover">Cible</div>
+          <button class="tbtn" id="tg-click" type="button">Clique-moi</button>
+          <div class="target right" id="tg-right">Clic droit ici</div>
+          <ul class="tlist" id="tg-list"></ul>
+          <div class="pages" id="tg-pages"><div>Page 1</div><div>Page 2</div><div>Page 3</div></div>
+        </div>
+        <div class="vcursor" id="vcursor"></div>
+        <div class="t-status" id="status">Chargement du suivi des mains…</div>
+      </section>
+    </div>
+  </main>
+  <video id="cam" playsinline muted hidden></video>
+  <script type="module" src="/js/hands.js"></script>
+</body>
+</html>

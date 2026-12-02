@@ -9,6 +9,21 @@ contextBridge.exposeInMainWorld('jarvisDesktop', {
   // Fenêtre affichée seulement quand on appelle JARVIS : 'wake' (on l'appelle), 'done' (échange fini), 'mic-on' / 'mic-off'
   voiceEvent: (kind) => ipcRenderer.send('jarvis:voice', String(kind)),
   onToggleMic: (cb) => { ipcRenderer.on('jarvis:toggle-mic', () => cb()); },
+  // Contrôle du PC avec les mains (webcam) : la vidéo est analysée dans l'appli, rien n'est envoyé sur Internet.
+  hands: {
+    tuto: () => ipcRenderer.invoke('jarvis:hands', 'tuto'),
+    start: () => ipcRenderer.invoke('jarvis:hands', 'start'),
+    stop: () => ipcRenderer.invoke('jarvis:hands', 'stop'),
+    toggle: () => ipcRenderer.invoke('jarvis:hands', 'toggle'),
+    state: () => ipcRenderer.invoke('jarvis:hands', 'state'),
+    onState: (cb) => { ipcRenderer.on('jarvis:hands-state', (_e, s) => cb(s)); },
+    // utilisés par la fenêtre caméra elle-même
+    ready: () => ipcRenderer.send('jarvis:hands-evt', 'ready'),
+    error: (msg) => ipcRenderer.send('jarvis:hands-evt', 'error', String(msg)),
+    notify: (kind) => ipcRenderer.send('jarvis:hands-evt', String(kind)),
+    input: (ev) => ipcRenderer.send('jarvis:hands-input', ev),
+    onStop: (cb) => { ipcRenderer.on('jarvis:hands-stop', () => cb()); },
+  },
   connectAgent: (cfg) => ipcRenderer.invoke('jarvis:connect-agent', cfg),
   getAutonomy: () => ipcRenderer.invoke('jarvis:get-autonomy'),
   setAutonomy: (v) => ipcRenderer.invoke('jarvis:set-autonomy', v),

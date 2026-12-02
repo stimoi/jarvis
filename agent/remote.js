@@ -16,6 +16,7 @@ export function createRemote({ sendJson, sendFrame, notify }) {
   let on = false;
   let idle = null;
   let screen = '';
+  let local = false; // contrôle par les mains (webcam) : entrées locales, sans diffusion de l'écran
 
   const paused = () => fs.existsSync(PAUSE_FILE);
   const write = (line) => proc?.stdin.writable && proc.stdin.write(`${line}\n`);
@@ -58,7 +59,7 @@ export function createRemote({ sendJson, sendFrame, notify }) {
         if (on) { audit({ tool: 'remote', decision: 'stop' }); write('C 0'); }
         on = false;
         // le processus reste 30 s en attente (reprise rapide), puis s'arrête
-        idle = setTimeout(() => { write('Q'); proc?.kill(); proc = null; }, 30000);
+        idle = setTimeout(() => { if (local) return; write('Q'); proc?.kill(); proc = null; }, 30000);
         return;
       }
       if (paused()) return sendJson({ type: 'rc_error', message: 'Contrôle du PC suspendu (interrupteur PAUSE).' });
@@ -75,9 +76,25 @@ export function createRemote({ sendJson, sendFrame, notify }) {
       write(`C 1 ${fps} ${w} ${q}`);
     },
 
-    /** Entrée utilisateur (souris/clavier) envoyée depuis le site. */
+    /** Contrôle par les mains : démarre/arrête le module d'entrée sans capture d'écran (gestes faits devant la webcam de ce PC). */
+    local(enable) {
+      if (enable) {
+        if (paused()) return false;
+        clearTimeout(idle);
+        ensure();
+        if (!local) audit({ tool: 'hands', decision: 'start' });
+        local = true;
+        return true;
+      }
+      if (local) { audit({ tool: 'hands', decision: 'stop' }); write('U l'); write('U r'); } // jamais de bouton coincé
+      local = false;
+      if (!on) { clearTimeout(idle); idle = setTimeout(() => { if (!on && !local) { write('Q'); proc?.kill(); proc = null; } }, 30000); }
+      return true;
+    },
+
+    /** Entrée utilisateur (souris/clavier) envoyée depuis le site, ou depuis les gestes de la main (local). */
     input(ev) {
-      if (!on || !proc || paused() || !ev || typeof ev !== 'object') return;
+      if (!(on || local) || !proc || paused() || !ev || typeof ev !== 'object') return;
       switch (ev.k) {
         case 'm': {
           const x = Number(ev.x), y = Number(ev.y);

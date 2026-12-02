@@ -20,7 +20,7 @@ const S = {
   busy: false,
   voiceMode: 'off', // off | passive | listening
   phase: 'idle', // idle | thinking | speaking
-  prefs: { speak: true, speakAll: false, follow: false, voiceOk: false, debug: false, depth: 0.86, ...store.get('jv-prefs', {}) },
+  prefs: { speak: true, speakAll: false, follow: false, voiceOk: false, debug: false, clap: true, depth: 0.86, ...store.get('jv-prefs', {}) },
   approvals: [],
   stats: { cpu: [], ram: [] },
   appStatus: {}, // état des mises à jour de l'appli de bureau, par PC
@@ -286,6 +286,17 @@ function isEcho(text) {
   return heard.length > 0 && heard.filter((w) => said.has(w)).length / heard.length >= 0.6;
 }
 
+// ---------------------------------------------------------------- double clap : JARVIS au premier plan
+let lastClap = 0;
+function onDoubleClap() {
+  if (!S.prefs.clap || Date.now() - lastClap < 1500) return;
+  lastClap = Date.now();
+  beep(1180, 0.07, 0.05); setTimeout(() => beep(1480, 0.09, 0.05), 90);
+  if (S.prefs.debug) $('#heard').textContent = '👏👏 double clap';
+  if (desktop) winEvent('front');
+  else document.body.animate?.([{ filter: 'brightness(1.6)' }, { filter: 'none' }], { duration: 400 });
+}
+
 // ---------------------------------------------------------------- appli de bureau : fenêtre affichée seulement quand on appelle JARVIS
 const winEvent = (kind) => { try { desktop?.voiceEvent?.(kind); } catch {} };
 /** Fin d'un échange : l'appli peut se remettre en arrière-plan (sauf validation en attente ou écoute en cours). */
@@ -359,6 +370,8 @@ const MUTE = /^(mute|mutes|muet|silence|chut+|tais[- ]?toi|taisez[- ]?vous|ferme
 // « Jarvis micro », « Jarvis coupe le micro » : coupe l'écoute.
 const MIC_OFF = /^(micro|mic|microphone|coupe (le |ton )?micro|micro off|arr[eê]te d'[ée]couter|n'[ée]coute plus|arr[eê]te l'[ée]coute)\b/i;
 const STOP = /^(stop|arrête|arrete|annule|laisse tomber|stoppe)[\s.!]*$/i;
+// « Jarvis mains », « Jarvis contrôle par les mains », « Jarvis active les mains » : marche / arrêt du contrôle par les gestes.
+const HANDS = /^((active|arr[eê]te|coupe|lance) (le contr[oô]le (par|avec) )?les mains|contr[oô]le (par|avec) les mains|mode mains|les mains|mains?)[\s.!]*$/i;
 
 function submitVoice(cmd, onlyWake, interrupting = false) {
   clearTimeout(listenTimer);
@@ -380,6 +393,10 @@ function submitVoice(cmd, onlyWake, interrupting = false) {
     return;
   }
   if (STOP.test(c)) { cancelAll(); setVoice('passive'); return exchangeDone(); }
+  if (HANDS.test(c) && desktop?.hands) {
+    (/^(arr[eê]te|coupe)/i.test(c) ? desktop.hands.stop() : /^(active|lance)/i.test(c) ? desktop.hands.start() : desktop.hands.toggle()).then((st) => { handsOn = !!st?.on; renderHands(); addMsg('sys', st?.on ? 'Contrôle par les mains activé (poing 1 s = pause, Ctrl+Alt+H = arrêt).' : 'Contrôle par les mains arrêté.'); });
+    beep(880, 0.1); setVoice('passive'); return exchangeDone();
+  }
   if (interrupting && (S.busy || S.phase === 'thinking')) { wsSend({ type: 'cancel' }); S.skipAbort = true; } // nouvelle demande : l'ancienne est abandonnée
   const ap = S.approvals[0];
   if (ap) {
@@ -403,7 +420,7 @@ async function toggleMic() {
     return;
   }
   try {
-    voice = new VoiceInput({ onSegment, onLevel });
+    voice = new VoiceInput({ onSegment, onLevel, onDoubleClap });
     await voice.start();
     setVoice('passive');
     store.set('jv-mic', true);
@@ -606,6 +623,7 @@ async function enterApp() {
       pairHooked = true;
       desktop.onRevoked?.(() => { if (S.token) logout(); });
       desktop.onToggleMic?.(() => toggleMic()); // menu de l'icône ou raccourci Ctrl+Alt+J
+      watchWebcams();
     }
   }
 }
@@ -695,7 +713,7 @@ if (desktop?.update) {
 function savePrefs() { store.set('jv-prefs', S.prefs); }
 async function openSettings() {
   const d = $('#settings');
-  for (const [id, key] of [['set-speak', 'speak'], ['set-speak-all', 'speakAll'], ['set-follow', 'follow'], ['set-voiceok', 'voiceOk'], ['set-debug', 'debug']]) {
+  for (const [id, key] of [['set-speak', 'speak'], ['set-speak-all', 'speakAll'], ['set-follow', 'follow'], ['set-voiceok', 'voiceOk'], ['set-debug', 'debug'], ['set-clap', 'clap']]) {
     const el = $(`#${id}`); el.checked = !!S.prefs[key];
     el.onchange = () => { S.prefs[key] = el.checked; savePrefs(); if (key === 'debug' && !el.checked) $('#heard').textContent = ''; };
   }
@@ -720,7 +738,7 @@ async function openSettings() {
     if (s.isAdmin) { loadInvites(); if (s.cloud) { loadProviders(); loadInfoSettings(); } }
   } catch {}
   await loadDevices();
-  loadVoices(); loadAccounts(); loadGoogle();
+  loadVoices(); loadAccounts(); loadGoogle(); loadHands();
   if (!d.open) d.showModal();
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
 }
@@ -759,6 +777,61 @@ $('#btn-msg-save').onclick = async (ev) => {
   catch (e) { addMsg('error', String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
   btn.disabled = false; loadAccounts();
 };
+// ---------------------------------------------------------------- contrôle par les mains (webcam)
+const handsApi = desktop?.hands || null;
+let handsOn = false;
+function renderHands() {
+  $('#hands-state').textContent = handsApi ? (handsOn ? '— actif' : '— arrêté') : '';
+  const b = $('#btn-hands');
+  b.hidden = !handsApi;
+  b.textContent = handsOn ? 'Arrêter' : 'Activer';
+  b.classList.toggle('danger', handsOn); b.classList.toggle('primary', !handsOn);
+  $('#hands-note').textContent = handsApi
+    ? "Arrêt d'urgence : Ctrl+Alt+H, ou poing fermé 1 s (pause). Fonctionne aussi à la voix : « Jarvis, mains »."
+    : "Le contrôle du PC se fait depuis l'appli de bureau, sur le PC où la webcam est branchée. Le tutoriel marche ici aussi.";
+}
+async function videoInputs() { try { return (await navigator.mediaDevices.enumerateDevices()).filter((d) => d.kind === 'videoinput'); } catch { return []; } }
+async function loadHands() {
+  renderHands();
+  const cams = await videoInputs();
+  const sel = $('#hands-cam');
+  $('#hands-cam-wrap').hidden = cams.length < 2;
+  const cur = store.get('jv-cam', '');
+  sel.replaceChildren(new Option('Par défaut', ''), ...cams.map((c, i) => new Option(c.label || `Caméra ${i + 1}`, c.deviceId)));
+  sel.value = cams.some((c) => c.deviceId === cur) ? cur : '';
+  if (!cams.length) $('#hands-note').textContent = "Aucune webcam détectée : branche-en une, JARVIS te proposera de l'activer.";
+}
+$('#hands-cam').onchange = (e) => store.set('jv-cam', e.target.value);
+$('#btn-hands-tuto').onclick = () => { if (handsApi) handsApi.tuto(); else window.open('/hands/?mode=tuto', '_blank', 'noopener'); };
+$('#btn-hands').onclick = async () => { const s = await handsApi.toggle(); handsOn = !!s?.on; renderHands(); };
+handsApi?.onState((s) => { handsOn = !!s?.on; renderHands(); });
+handsApi?.state().then((s) => { handsOn = !!s?.on; }).catch(() => {});
+/** Proposition quand une webcam est branchée (appli de bureau). */
+function offerHands(text) {
+  const d = document.createElement('div');
+  d.className = 'msg sys';
+  d.textContent = text;
+  const row = document.createElement('div'); row.className = 'row'; row.style.marginTop = '6px';
+  const tuto = document.createElement('button'); tuto.className = 'btn small'; tuto.type = 'button'; tuto.textContent = 'Tutoriel';
+  tuto.onclick = () => handsApi.tuto();
+  const go = document.createElement('button'); go.className = 'btn small primary'; go.type = 'button'; go.textContent = 'Activer le contrôle';
+  go.onclick = async () => { const s = await handsApi.start(); handsOn = !!s?.on; renderHands(); };
+  row.append(tuto, go); d.append(row);
+  $('#log').append(d); scroll();
+}
+let camCount = -1;
+async function watchWebcams() {
+  if (!handsApi || !navigator.mediaDevices) return;
+  camCount = (await videoInputs()).length;
+  if (camCount > 0 && !store.get('jv-hands-offered', false)) { store.set('jv-hands-offered', true); offerHands('📷 Webcam disponible : tu peux contrôler le PC avec tes mains (comme un Meta Quest).'); }
+  navigator.mediaDevices.addEventListener('devicechange', async () => {
+    const n = (await videoInputs()).length;
+    if (n > camCount && !handsOn) offerHands('📷 Webcam branchée : contrôler le PC avec les mains ?');
+    if (n === 0 && handsOn) { await handsApi.stop(); handsOn = false; renderHands(); addMsg('sys', 'Webcam débranchée : contrôle par les mains arrêté.'); }
+    camCount = n;
+  });
+}
+
 async function loadVoices() {
   const box = $('#voice-list');
   try {
