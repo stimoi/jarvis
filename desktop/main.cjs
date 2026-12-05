@@ -156,7 +156,12 @@ function createWindow() {
   win.webContents.setWindowOpenHandler(({ url }) => { if (/^https?:/.test(url)) shell.openExternal(url); return { action: 'deny' }; });
   win.webContents.on('will-navigate', (e, url) => {
     if (url.startsWith('file:')) return;
-    if (new URL(url).origin !== ORIGIN) { e.preventDefault(); shell.openExternal(url); }
+    const u = new URL(url);
+    // « Se connecter avec Avenox » : la connexion se fait dans une fenêtre de l'appli (et non dans le navigateur),
+    // pour que la session revienne dans JARVIS.
+    if (u.origin === ORIGIN && u.pathname === '/auth/avenox/start') { e.preventDefault(); openAuthWindow(url); return; }
+    if (AUTH_ORIGINS.has(u.origin)) { e.preventDefault(); openAuthWindow(url); return; }
+    if (u.origin !== ORIGIN) { e.preventDefault(); shell.openExternal(url); }
   });
   // Serveur injoignable (hors-ligne, tunnel coupé…) : page d'attente avec nouvelle tentative automatique.
   win.webContents.on('did-fail-load', (_e, code, _desc, url, isMain) => {
@@ -173,6 +178,38 @@ function createWindow() {
   });
   // L'utilisateur clique dans la fenêtre ouverte automatiquement : il la « prend », elle ne se refermera plus toute seule.
   win.on('focus', () => { if (autoShown) endAutoShow(); });
+}
+
+// ---------------------------------------------------------------- connexion Avenox dans l'appli
+// Fenêtre dédiée SANS les API de l'appli (pas de preload) : seules les pages d'Avenox Account y sont permises.
+// Au retour sur JARVIS (/auth/avenox/callback), la page de retour est chargée dans la fenêtre principale (même session,
+// donc mêmes cookies), puis la fenêtre de connexion se ferme.
+const AUTH_ORIGINS = new Set([String(process.env.AVENOX_ISSUER || 'https://account.avenox.fr').replace(/\/+$/, '')]);
+let authWin = null;
+function openAuthWindow(url) {
+  if (authWin && !authWin.isDestroyed()) { authWin.loadURL(url); authWin.show(); authWin.focus(); return; }
+  if (!win.isVisible()) showWindow();
+  authWin = new BrowserWindow({
+    parent: win, width: 520, height: 780, minWidth: 380, minHeight: 520, title: 'Connexion Avenox', icon: ICON, autoHideMenuBar: true, backgroundColor: '#0b1020',
+    webPreferences: { contextIsolation: true, nodeIntegration: false, sandbox: true },
+  });
+  const me = authWin;
+  const route = (e, target) => {
+    let u; try { u = new URL(target); } catch { return; }
+    if (u.origin === ORIGIN && u.pathname !== '/auth/avenox/start') {
+      // retour sur JARVIS : on termine la connexion dans la fenêtre principale
+      e?.preventDefault?.();
+      win.loadURL(u.toString()); showWindow();
+      setTimeout(() => { if (!me.isDestroyed()) me.destroy(); }, 50);
+    } else if (u.origin !== ORIGIN && !AUTH_ORIGINS.has(u.origin)) {
+      e?.preventDefault?.(); shell.openExternal(u.toString()); // lien externe (aide, conditions…) : navigateur
+    }
+  };
+  me.webContents.on('will-navigate', route);
+  me.webContents.on('will-redirect', route);
+  me.webContents.setWindowOpenHandler(({ url: target }) => { if (/^https?:/.test(target)) shell.openExternal(target); return { action: 'deny' }; });
+  me.on('closed', () => { if (authWin === me) authWin = null; });
+  me.loadURL(url);
 }
 
 function showWindow() {
@@ -458,7 +495,7 @@ ipcMain.on('jarvis:voice', (e, kind) => {
 // Seules les pages du site JARVIS (jamais une page tierce) peuvent régler les comptes.
 ipcMain.handle('jarvis:acct', (e, op, args) => {
   if (!String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/`)) throw new Error('Origine non autorisée.');
-  if (!['status', 'mail-setup', 'mail-remove', 'msg-setup', 'apps-status', 'apps-set'].includes(op)) throw new Error('Opération inconnue.');
+  if (!['status', 'mail-setup', 'mail-remove', 'msg-setup', 'apps-status', 'apps-set', 'obs-status', 'obs-enable'].includes(op)) throw new Error('Opération inconnue.');
   return accountCall(op, args && typeof args === 'object' ? args : {});
 });
 ipcMain.handle('jarvis:app-info', () => ({ version: APP_VERSION, source: BOOT?.source || 'dev', bundled: BOOT?.bundledVersion || APP_VERSION, updates: !!updater }));

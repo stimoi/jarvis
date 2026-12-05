@@ -866,10 +866,29 @@ async function loadApps(force = false) {
       cb.onchange = async () => { try { await desktop.accounts('apps-set', { id: c.id, enabled: cb.checked }); loadApps(); } catch (e) { addMsg('error', e.message); } };
       row.append(cb, ` ${c.icon} ${c.name} — ${Object.values(c.actions).slice(0, 4).join(', ')}`);
       box.append(row);
+      if (c.id === 'obs' && c.enabled) box.append(obsRow());
     }
   } catch (e) { $('#apps-count').textContent = `— ${String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`; }
 }
 $('#btn-apps-scan').onclick = () => loadApps(true);
+/** OBS : contrôle complet (scènes, sources…) par le serveur WebSocket intégré à OBS, activé d'un clic. */
+function obsRow() {
+  const d = document.createElement('div'); d.className = 'muted'; d.style.margin = '0 0 8px 26px';
+  d.textContent = 'OBS : vérification…';
+  desktop.accounts('obs-status').then((st) => {
+    d.replaceChildren();
+    if (st.connected) { d.textContent = '✔ Contrôle complet d’OBS actif (scènes, sources, enregistrement, diffusion…).'; return; }
+    if (st.enabled) { d.textContent = `Contrôle d’OBS activé : ${st.error || 'ouvre OBS'} (si tu viens de l’activer, redémarre OBS).`; return; }
+    d.append('Pour que JARVIS crée et règle tes scènes et sources : ');
+    const b = document.createElement('button'); b.className = 'btn small'; b.type = 'button'; b.textContent = 'Activer le contrôle d’OBS';
+    b.onclick = async () => {
+      try { await desktop.accounts('obs-enable'); addMsg('sys', 'Contrôle d’OBS activé. Redémarre OBS s’il est ouvert, puis dis par exemple « Jarvis, crée une scène Jeu dans OBS ».'); loadApps(); }
+      catch (e) { addMsg('error', String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')); }
+    };
+    d.append(b);
+  }).catch(() => { d.textContent = 'OBS : état indisponible.'; });
+  return d;
+}
 async function loadVoices() {
   const box = $('#voice-list');
   try {

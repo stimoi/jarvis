@@ -1,11 +1,11 @@
 {
   "name": "JARVIS-Setup.exe",
-  "version": "0.7.0",
-  "size": 164989967,
+  "version": "0.7.1",
+  "size": 164996826,
   "url": "https://github.com/stimoi/jarvis/releases/latest/download/JARVIS-Setup.exe",
   "portable": {
     "name": "JARVIS-windows-x64.zip",
-    "size": 196498998,
+    "size": 196506188,
     "url": "https://github.com/stimoi/jarvis/releases/latest/download/JARVIS-windows-x64.zip"
   },
   "repo": "stimoi/jarvis"

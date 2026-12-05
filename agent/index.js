@@ -11,6 +11,7 @@ import { createRemote } from './remote.js';
 import { mailSetup, mailStatus, mailRemove } from './mail.js';
 import { messagingSetup, messagingStatus } from './messaging.js';
 import * as connectors from './connectors.js';
+import { obsStatus, enableServer } from './obs.js';
 
 async function accountOp(op, a) {
   if (op === 'status') return { mail: mailStatus(), messaging: messagingStatus() };
@@ -19,6 +20,8 @@ async function accountOp(op, a) {
   if (op === 'msg-setup') return { messaging: await messagingSetup(a) };
   if (op === 'apps-status') return connectors.status(!!a.force);
   if (op === 'apps-set') return connectors.setEnabled(String(a.id), !!a.enabled);
+  if (op === 'obs-status') return obsStatus();
+  if (op === 'obs-enable') { enableServer(); return obsStatus(); }
   throw new Error('Opération inconnue.');
 }
 

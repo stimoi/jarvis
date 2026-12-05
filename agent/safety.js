@@ -176,6 +176,12 @@ export function assess(name, a = {}) {
     case 'set_volume': case 'media_control': case 'notify': case 'wait': case 'mouse_move': case 'tts':
       return res('safe', '');
     case 'apps_list': return res('safe', '');
+    case 'obs': {
+      const act = String(a.action || 'status');
+      if (['status', 'scene_list', 'source_list'].includes(act)) return res('safe', '');
+      if (['stream_start', 'scene_remove', 'source_remove'].includes(act)) return res('risky', act === 'stream_start' ? 'Démarrage d’une diffusion EN DIRECT' : `Suppression dans OBS : ${a.scene || a.name || ''}`);
+      return res('moderate', `OBS : ${act}`);
+    }
     case 'app_do': return res('moderate', `${a.action || 'open'} : ${a.app}`);
     case 'mail_list': case 'mail_read': return res('moderate', 'Lecture de la boîte mail');
     case 'mail_summary': return res('safe', ''); // affichage du 2e écran de l'utilisateur (jamais appelable par le modèle : liste blanche côté hub)

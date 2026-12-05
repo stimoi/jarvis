@@ -16,6 +16,12 @@ fs.writeFileSync(path.join(steam, 'steamapps', 'appmanifest_252950.acf'), '"AppS
 fs.writeFileSync(path.join(lib2, 'steamapps', 'appmanifest_730.acf'), '"AppState"\n{\n "appid" "730"\n "name" "Counter-Strike 2"\n}');
 fs.writeFileSync(path.join(lib2, 'steamapps', 'appmanifest_228980.acf'), '"AppState"\n{\n "appid" "228980"\n "name" "Steamworks Common Redistributables"\n}');
 process.env.JARVIS_STEAM_DIR = steam;
+// faux Epic Games : un jeu, un moteur (ignoré), une installation en cours (ignorée)
+const epic = path.join(tmp, 'Epic'); fs.mkdirSync(epic);
+fs.writeFileSync(path.join(epic, 'a.item'), JSON.stringify({ DisplayName: 'Fortnite', AppName: 'Fortnite', CatalogNamespace: 'fn', CatalogItemId: 'abc', bIsApplication: true, bIsIncompleteInstall: false }));
+fs.writeFileSync(path.join(epic, 'b.item'), JSON.stringify({ DisplayName: 'Unreal Engine', AppName: 'UE_5.8', bIsApplication: false }));
+fs.writeFileSync(path.join(epic, 'c.item'), JSON.stringify({ DisplayName: 'Rocket Racing', AppName: 'RR', bIsApplication: true, bIsIncompleteInstall: true }));
+process.env.JARVIS_EPIC_DIR = epic;
 const c = await import('../agent/connectors.js');
 
 let failures = 0;
@@ -29,10 +35,17 @@ await test('analyse : Steam détecté, Explorateur toujours présent, liste pour
   const st = c.status(true);
   assert.ok(st.connectors.find((x) => x.id === 'steam').detected);
   assert.ok(st.connectors.find((x) => x.id === 'explorer').enabled);
-  assert.equal(st.games, 2);
+  assert.equal(st.games, 3); // 2 Steam + 1 Epic
   assert.ok(!JSON.stringify(st).includes(steam), 'aucun chemin renvoyé à l’interface');
   assert.match(c.list({}), /steam \(Steam\) : .*play = lancer un jeu/);
   assert.match(c.list({ q: 'rocket' }), /Jeux Steam : Rocket League/);
+});
+await test('Epic Games : jeux installés seulement (ni moteur ni installation en cours), listés pour JARVIS', async () => {
+  assert.deepEqual(c.epicGames().map((g) => g.name), ['Fortnite']);
+  const st = c.status(true);
+  assert.ok(st.connectors.find((x) => x.id === 'epic').detected);
+  assert.match(await c.run({ app: 'epic', action: 'list_games' }), /Fortnite/);
+  await assert.rejects(c.run({ app: 'epic', action: 'play', arg: 'Halo' }), /Jeu Epic introuvable/);
 });
 await test('désactiver un connecteur : refusé ensuite, réactivable', async () => {
   c.setEnabled('steam', false);

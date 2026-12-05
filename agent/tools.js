@@ -8,6 +8,7 @@ import { tts, ttsVoices, ttsSelect, ttsInstall } from './tts.js';
 import { mailList, mailRead, mailSend, mailStatus } from './mail.js';
 import { sendMessage } from './messaging.js';
 import * as connectors from './connectors.js';
+import { obsDo } from './obs.js';
 
 const clip = (s, n = 15000) => (s.length > n ? `${s.slice(0, n)}\n…[tronqué, ${s.length - n} caractères en plus]` : s);
 const text = (t) => ({ text: t });
@@ -511,7 +512,7 @@ async function app_do(a) {
 }
 
 export const TOOL_IMPL = {
-  apps_list, app_do, screen_read,
+  apps_list, app_do, screen_read, obs: (a) => obsDo(a).then(text),
   mail_list, mail_read, mail_send, mail_summary, send_message: (a) => sendMessage(a),
   run_command, read_file, write_file, list_dir, search_files, delete_path, move_path, copy_path, make_dir, view_image,
   open_app, open_url, open_path, list_windows, focus_window, screenshot, mouse_click, mouse_move, mouse_scroll,

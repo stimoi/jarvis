@@ -75,6 +75,22 @@ export function steamGames(dir = steamDir()) {
   return games.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
 }
 
+/** Jeux et applis Epic Games installés (manifestes du lanceur) : [{ name, appName, ns, id }]. */
+export function epicGames(dir = process.env.JARVIS_EPIC_DIR || path.join(process.env.ProgramData || 'C:\ProgramData', 'Epic', 'EpicGamesLauncher', 'Data', 'Manifests')) {
+  let files = [];
+  try { files = fs.readdirSync(dir).filter((f) => f.endsWith('.item')); } catch { return []; }
+  const out = [];
+  for (const f of files) {
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(dir, f), 'utf8'));
+      if (!j.bIsApplication || j.bIsIncompleteInstall || !j.DisplayName || !j.AppName) continue; // moteurs, plugins, installations en cours : ignorés
+      out.push({ name: j.DisplayName, appName: j.AppName, ns: j.CatalogNamespace || '', id: j.CatalogItemId || '' });
+    } catch {}
+  }
+  return out.sort((a, b) => a.name.localeCompare(b.name, 'fr'));
+}
+const epicUri = (g) => `com.epicgames.launcher://apps/${encodeURIComponent(`${g.ns}:${g.id}:${g.appName}`)}?action=launch&silent=true`;
+
 // ---------------------------------------------------------------- catalogue
 const find = (apps, re) => apps.find((a) => re.test(a.name));
 const firstExisting = (...p) => p.find((x) => x && fs.existsSync(x)) || '';
@@ -107,6 +123,8 @@ export const CATALOG = [
     actions: { open: 'ouvrir', open_path: 'ouvrir un dossier ou un fichier (arg : chemin)' } },
   { id: 'steam', name: 'Steam', icon: '🎮', detect: () => { const d = steamDir(); return d && fs.existsSync(path.join(d, 'steam.exe')) ? { path: path.join(d, 'steam.exe') } : null; },
     actions: { open: 'ouvrir', list_games: 'lister les jeux installés', play: 'lancer un jeu (arg : nom du jeu)', library: 'ouvrir la bibliothèque' } },
+  { id: 'epic', name: 'Epic Games', icon: '🕹️', detect: (apps) => find(apps, /^epic games launcher$/i) || (epicGames().length ? { path: 'com.epicgames.launcher://store' } : null),
+    actions: { open: 'ouvrir le lanceur', list_games: 'lister les jeux installés', play: 'lancer un jeu (arg : nom du jeu, ex. Fortnite)', library: 'ouvrir la bibliothèque' } },
   { id: 'explorer', name: 'Explorateur de fichiers', icon: '📁', detect: () => ({ path: 'explorer.exe' }),
     actions: { open: 'ouvrir', open_folder: 'ouvrir un dossier (arg : documents, téléchargements, bureau, images, musique, vidéos, ou un chemin)' } },
   { id: 'vlc', name: 'VLC', icon: '🎬', detect: (apps) => find(apps, /^vlc media player$/i),
@@ -132,7 +150,7 @@ export function scan(force = false) {
     try { hit = c.detect(apps) || null; } catch {}
     return { id: c.id, name: c.name, icon: c.icon, detected: !!hit, target: hit?.path || '', enabled: !!hit && settings.disabled?.[c.id] !== true, actions: c.actions };
   });
-  cache = { at: Date.now(), apps, connectors, games: steamGames() };
+  cache = { at: Date.now(), apps, connectors, games: steamGames(), epic: epicGames() };
   return cache;
 }
 export function setEnabled(id, enabled) {
@@ -146,7 +164,7 @@ export function setEnabled(id, enabled) {
 /** Résumé pour l'appli (réglages) : sans les chemins. */
 export function status(force = false) {
   const s = scan(force);
-  return { connectors: s.connectors.map(({ target, ...c }) => c), installed: s.apps.length, games: s.games.length };
+  return { connectors: s.connectors.map(({ target, ...c }) => c), installed: s.apps.length, games: s.games.length + s.epic.length };
 }
 
 // ---------------------------------------------------------------- exécution
@@ -182,7 +200,8 @@ export async function run({ app, action = 'open', arg = '' }, { keys, focus } = 
     if (!c.enabled) throw new Error(`Le connecteur ${c.name} est désactivé (Réglages → Applications connectées).`);
     if (!c.actions[action]) throw new Error(`Action inconnue pour ${c.name}. Possibles : ${Object.keys(c.actions).join(', ')}.`);
     const target = c.target;
-    const open = () => (/\.(lnk|url)$/i.test(target) ? shellOpen(target) : launch(target));
+    // raccourci (.lnk/.url) ou adresse d'appli (com.epicgames.launcher://…) : ouverts par Windows ; sinon exécutable
+    const open = () => (/\.(lnk|url)$/i.test(target) || /^[a-z][a-z0-9+.-]*:\/\//i.test(target) ? shellOpen(target) : launch(target));
     switch (`${c.id}:${action}`) {
       case 'spotify:play_pause': await keys('playpause'); return 'Lecture / pause.';
       case 'spotify:next': await keys('nexttrack'); return 'Piste suivante.';
@@ -197,6 +216,13 @@ export async function run({ app, action = 'open', arg = '' }, { keys, focus } = 
         shellOpen(`steam://rungameid/${g.appid}`); return `Lancement de ${g.name}.`;
       }
       case 'steam:library': shellOpen('steam://nav/games'); return 'Bibliothèque Steam ouverte.';
+      case 'epic:list_games': return s.epic.length ? `Jeux Epic installés : ${s.epic.map((g) => g.name).join(', ')}.` : 'Aucun jeu Epic Games trouvé.';
+      case 'epic:play': {
+        const g = fuzzy(s.epic, arg);
+        if (!g) throw new Error(`Jeu Epic introuvable : « ${arg} ».`);
+        shellOpen(epicUri(g)); return `Lancement de ${g.name} (Epic Games).`;
+      }
+      case 'epic:library': shellOpen('com.epicgames.launcher://store/library'); return 'Bibliothèque Epic ouverte.';
       case 'explorer:open_folder': {
         const k = norm(arg);
         const known = Object.entries(FOLDERS).find(([n]) => norm(n) === k);
@@ -229,6 +255,8 @@ export async function run({ app, action = 'open', arg = '' }, { keys, focus } = 
   }
   const g = fuzzy(s.games, app);
   if (g) { shellOpen(`steam://rungameid/${g.appid}`); return `Lancement de ${g.name} (Steam).`; }
+  const eg = fuzzy(s.epic, app);
+  if (eg) { shellOpen(epicUri(eg)); return `Lancement de ${eg.name} (Epic Games).`; }
   throw new Error(`Application introuvable : « ${app} ». Utilise apps_list pour voir les applis du PC.`);
 }
 
@@ -240,6 +268,8 @@ export function list({ q = '' } = {}) {
   const n = norm(q);
   const apps = (n ? s.apps.filter((a) => norm(a.name).includes(n)) : s.apps).map((a) => a.name);
   const games = (n ? s.games.filter((g) => norm(g.name).includes(n)) : s.games).map((g) => g.name);
+  const epic = (n ? s.epic.filter((g) => norm(g.name).includes(n)) : s.epic).map((g) => g.name);
   return `Connecteurs actifs :\n${lines.join('\n') || '(aucun)'}\n\nAutres applis installées (action « open ») : ${apps.slice(0, 80).join(', ') || '(aucune)'}${apps.length > 80 ? ` … (+${apps.length - 80})` : ''}`
-    + (games.length ? `\nJeux Steam : ${games.slice(0, 60).join(', ')}` : '');
+    + (games.length ? `\nJeux Steam : ${games.slice(0, 60).join(', ')}` : '')
+    + (epic.length ? `\nJeux Epic Games : ${epic.join(', ')}` : '');
 }

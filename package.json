@@ -1,6 +1,6 @@
 {
     "name": "jarvis",
-    "version": "0.7.0",
+    "version": "0.7.1",
     "private": true,
     "description": "JARVIS - assistant vocal propulsÃ© par l'IA (Groq / xAI), contrÃ´le du PC depuis le PC ou le tÃ©lÃ©phone",
     "type": "module",
@@ -23,6 +23,7 @@
         "test:gestures": "node scripts/test-gestures.js",
         "test:clap": "node scripts/test-clap.js",
         "test:connectors": "node scripts/test-connectors.js",
+        "test:obs": "node scripts/test-obs.js",
         "test:update": "node scripts/test-update.js",
         "desktop:local": "electron desktop/main.cjs --local",
         "package": "node scripts/package.js",
