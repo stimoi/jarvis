@@ -285,6 +285,34 @@ function closeHands() {
 const toggleHands = () => (handsMode === 'control' ? closeHands() : openHands('control'));
 const fromHandsWin = (e) => handsWin && !handsWin.isDestroyed() && e.sender === handsWin.webContents && String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/hands/`);
 
+/** Animation d'ouverture « badass » sur tous les écrans (fichier local : marche hors ligne). Clic / Échap pour passer. */
+function showSplash() {
+  const { screen } = require('electron');
+  const primaryId = screen.getPrimaryDisplay().id;
+  const wins = screen.getAllDisplays().map((d) => {
+    const w = new BrowserWindow({
+      x: d.bounds.x, y: d.bounds.y, width: d.bounds.width, height: d.bounds.height,
+      frame: false, transparent: true, resizable: false, movable: false, skipTaskbar: true, alwaysOnTop: true, show: false,
+      backgroundColor: '#00000000', webPreferences: { contextIsolation: true, sandbox: true, nodeIntegration: false },
+    });
+    w.setAlwaysOnTop(true, 'screen-saver');
+    w.loadFile(path.join(__dirname, 'splash.html'), { query: { primary: d.id === primaryId ? '1' : '0', v: APP_VERSION, sound: prefs.splashSound === false ? '0' : '1' } });
+    w.once('ready-to-show', () => w.showInactive());
+    w.webContents.on('before-input-event', (_e, i) => { if (i.type === 'keyDown' && i.key === 'Escape') done(); });
+    return w;
+  });
+  let finish;
+  const p = new Promise((r) => { finish = r; });
+  let closed = false;
+  function done() {
+    if (closed) return; closed = true;
+    for (const w of wins) if (!w.isDestroyed()) w.destroy();
+    finish();
+  }
+  setTimeout(done, 3700);
+  return p;
+}
+
 /** Démarrage avec Windows, en arrière-plan (--hidden). Réécrit à chaque lancement : le chemin reste juste après une réinstallation. */
 function applyLoginItem() {
   if (!app.isPackaged) return;
@@ -332,6 +360,7 @@ function refreshTray() {
       label: 'Suspendre le contrôle du PC', type: 'checkbox', checked: isPaused(),
       click: (item) => { item.checked ? fs.writeFileSync(PAUSE_FILE, '') : fs.rmSync(PAUSE_FILE, { force: true }); refreshTray(); },
     },
+    { label: 'Animation d’ouverture', type: 'checkbox', checked: prefs.splash !== false, click: (i) => { prefs.splash = i.checked; savePrefs(); } },
     {
       label: 'Lancer au démarrage de Windows (en arrière-plan)', type: 'checkbox', checked: prefs.startAtLogin !== false,
       click: (item) => { prefs.startAtLogin = item.checked; savePrefs(); applyLoginItem(); },
@@ -429,7 +458,7 @@ ipcMain.on('jarvis:voice', (e, kind) => {
 // Seules les pages du site JARVIS (jamais une page tierce) peuvent régler les comptes.
 ipcMain.handle('jarvis:acct', (e, op, args) => {
   if (!String(e.senderFrame?.url || '').startsWith(`${ORIGIN}/`)) throw new Error('Origine non autorisée.');
-  if (!['status', 'mail-setup', 'mail-remove', 'msg-setup'].includes(op)) throw new Error('Opération inconnue.');
+  if (!['status', 'mail-setup', 'mail-remove', 'msg-setup', 'apps-status', 'apps-set'].includes(op)) throw new Error('Opération inconnue.');
   return accountCall(op, args && typeof args === 'object' ? args : {});
 });
 ipcMain.handle('jarvis:app-info', () => ({ version: APP_VERSION, source: BOOT?.source || 'dev', bundled: BOOT?.bundledVersion || APP_VERSION, updates: !!updater }));
@@ -471,9 +500,28 @@ app.whenReady().then(async () => {
   // Le micro doit rester actif en arrière-plan : la fenêtre est créée même si elle reste masquée.
   createWindow();
   // Lancé par Windows au démarrage (--hidden) : rien ne s'affiche, JARVIS écoute en arrière-plan.
-  if (!process.argv.includes('--hidden')) win.once('ready-to-show', () => win.show());
+  if (!process.argv.includes('--hidden')) {
+    // Ouverture : animation sur chaque écran, puis la fenêtre apparaît (elle se charge pendant l'animation)
+    const ready = new Promise((r) => win.once('ready-to-show', r));
+    Promise.all([prefs.splash !== false ? showSplash() : Promise.resolve(), ready]).then(() => { if (!win.isDestroyed()) { win.show(); win.focus(); } });
+  }
   // Raccourci global : couper / réactiver le micro.
   try { globalShortcut.register('CommandOrControl+Alt+J', toggleMic); } catch {}
+  // Après une installation ou une mise à jour : les applis du PC sont détectées et connectées automatiquement ; on l'annonce.
+  let balloon = null;
+  tray?.on('balloon-click', () => { if (balloon === 'apps') { showWindow(); try { win.webContents.send('jarvis:open-settings', 'apps'); } catch {} } balloon = null; });
+  if (prefs.appsSeenVersion !== APP_VERSION) {
+    setTimeout(async () => {
+      try {
+        const st = await accountCall('apps-status', { force: true });
+        prefs.appsSeenVersion = APP_VERSION; savePrefs();
+        const on = st.connectors.filter((c) => c.enabled);
+        if (!on.length) return;
+        balloon = 'apps';
+        tray?.displayBalloon?.({ title: 'JARVIS — applications connectées', content: `${on.length} applis prêtes à être pilotées : ${on.slice(0, 4).map((c) => c.name).join(', ')}${on.length > 4 ? '…' : ''} (+ ${st.installed} applis à ouvrir). Clic pour gérer.`, iconType: 'info' });
+      } catch {}
+    }, 15000);
+  }
   try { globalShortcut.register('CommandOrControl+Alt+H', toggleHands); } catch {} // mains : marche / arrêt (sécurité)
 
   if (updater) {

@@ -8,7 +8,7 @@
 //
 // Sorties (events) : {k:'m',x,y} curseur · {k:'d'|'u',b} bouton · {k:'s',n} molette · {k:'p',keys} raccourci
 //                    {k:'jarvis',a} commande JARVIS · {k:'pause',paused} · {k:'stop'} · {k:'fired',g,a} (pour l'affichage)
-import { ACTION, DEFAULT_MAP } from './gesture-actions.js';
+import { ACTION, DEFAULT_MAP, DEFAULT_MAP2, DEFAULT_BOTH } from './gesture-actions.js';
 
 const d2 = (a, b) => Math.hypot(a.x - b.x, a.y - b.y);
 const clamp01 = (v) => Math.min(1, Math.max(0, v));
@@ -218,7 +218,7 @@ export function createGestures(options = {}) {
     s.mode = s.held ? (s.heldBtn === 'l' ? 'drag' : s.heldBtn === 'r' ? 'right' : 'pinch') : 'point';
 
     // ---- curseur : main ouverte ou pincée (figé un court instant après un pincement)
-    if ((pose === 'palm' || pose === 'other' || s.held) && t >= s.freezeUntil) {
+    if (o.cursor !== false && (pose === 'palm' || pose === 'other' || s.held) && t >= s.freezeUntil) {
       const rx = clamp01((mx - zx0) / (zx1 - zx0));
       const ry = clamp01((py - zy0) / (zy1 - zy0));
       const cx = fx.filter(rx, t); const cy = fy.filter(ry, t);
@@ -237,5 +237,110 @@ export function createGestures(options = {}) {
     setPaused(p) { s.paused = !!p; },
     /** Relâche tout (arrêt du contrôle). */
     reset() { const out = []; release(out); fx.reset(); fy.reset(); s.lastSent = null; s.mode = 'none'; return out; },
+  };
+}
+
+// ======================================================================= deux mains
+/** Pincement pouce + index franc (mêmes règles que le moteur une main). */
+function pinchingIndex(lm, f, pinch) {
+  const scale = d2(lm[0], lm[9]) || 1e-6;
+  const curled = d2(lm[8], lm[0]) < d2(lm[5], lm[0]) * 1.05;
+  return d2(lm[4], lm[8]) / scale < pinch && (f[2] || f[3] || f[4]) && !curled;
+}
+/** Événements d'une action (gestes à deux mains). */
+function actionEvents(id) {
+  const a = ACTION[id];
+  if (!a || a.id === 'none') return [];
+  if (a.mouse) return a.double ? [{ k: 'd', b: 'l' }, { k: 'u', b: 'l' }, { k: 'd', b: 'l' }, { k: 'u', b: 'l' }] : [{ k: 'd', b: a.mouse }, { k: 'u', b: a.mouse }];
+  if (a.keys) return [{ k: 'p', keys: a.keys }];
+  if (a.jarvis) return [{ k: 'jarvis', a: a.jarvis }];
+  if (a.special === 'stop') return [{ k: 'stop' }];
+  return [];
+}
+
+/**
+ * Deux mains : la main principale (droite par défaut) tient le curseur et ses gestes ; la deuxième main a ses propres
+ * actions (sans curseur : elle agit là où est le curseur, comme sur un Meta Quest) ; les gestes « reliés » utilisent les deux.
+ * `hands` : [{ lm, label }] (label MediaPipe 'Left' / 'Right', facultatif).
+ */
+export function createDualGestures(options = {}) {
+  const { map, map2, both, twoHands = true, primary: primarySide = 'right', ...rest } = options;
+  const o = { pinch: 0.34, holdMs: 600, fistMs: 1000, mirror: true, bothGain: 25, ...rest };
+  const bothMap = { ...DEFAULT_BOTH, ...(both || {}) };
+  const one = createGestures({ map: map || DEFAULT_MAP, ...rest });
+  const two = createGestures({ map: map2 || DEFAULT_MAP2, ...rest, cursor: false });
+  const s = { combo: null, since: 0, fired: false, ref: 0, acc: 0 };
+  // côté réel de la main (image miroir : la main droite de l'utilisateur apparaît à droite)
+  const sideOf = (h) => {
+    if (h.label === 'Left' || h.label === 'Right') return (h.label === 'Left') === o.mirror ? 'right' : 'left';
+    return null;
+  };
+  const mxOf = (lm) => { const x = (lm[5].x + lm[9].x + lm[13].x) / 3; return o.mirror ? 1 - x : x; };
+
+  function update(hands, t) {
+    const list = (hands || []).filter((h) => h && h.lm);
+    if (!twoHands) return one.update(list[0]?.lm || null, t);
+    let prim = null; let sec = null;
+    if (list.length >= 2) {
+      const [a, b] = list.slice(0, 2).sort((x, y) => mxOf(x.lm) - mxOf(y.lm)); // a = gauche, b = droite (pour l'utilisateur)
+      [prim, sec] = primarySide === 'right' ? [b, a] : [a, b];
+    } else if (list.length === 1) {
+      const side = sideOf(list[0]);
+      if (!side || side === primarySide) prim = list[0]; else sec = list[0];
+    }
+    const out = [];
+    // ---- gestes reliés (les deux mains), seulement s'ils ont une action
+    if (prim && sec && !one.paused) {
+      const fa = fingersUp(prim.lm); const fb = fingersUp(sec.lm);
+      const pa = poseOf(prim.lm, fa); const pb = poseOf(sec.lm, fb);
+      let combo = null;
+      if (pinchingIndex(prim.lm, fa, o.pinch) && pinchingIndex(sec.lm, fb, o.pinch)) combo = 'both_pinch';
+      else if (pa === 'fist' && pb === 'fist') combo = 'both_fist';
+      else if (pa === 'thumb_up' && pb === 'thumb_up') combo = 'both_thumbs_up';
+      else if (pa === 'palm' && pb === 'palm') combo = 'both_palms';
+      else if (pa === 'point' && pb === 'point') combo = 'both_point';
+      if (combo && bothMap[combo] !== 'none') {
+        const tipDist = d2(prim.lm[8], sec.lm[8]);
+        if (s.combo !== combo) { s.combo = combo; s.since = t; s.fired = false; s.ref = tipDist; s.acc = 0; out.push(...one.reset(), ...two.reset()); }
+        if (combo === 'both_pinch') {
+          const a = bothMap.both_pinch;
+          const step = (tipDist - s.ref) * o.bothGain; s.ref = tipDist; // mains qui s'écartent = agrandir
+          if (step * s.acc < 0) s.acc = 0;
+          s.acc += step;
+          const n = Math.trunc(s.acc);
+          if (n) {
+            s.acc -= n;
+            for (let i = 0; i < Math.min(5, Math.abs(n)); i++) {
+              if (a === 'zoom') out.push({ k: 'p', keys: n > 0 ? 'ctrl+=' : 'ctrl+-' });
+              else if (a === 'volume') out.push({ k: 'p', keys: n > 0 ? 'volumeup' : 'volumedown' });
+            }
+            if (a === 'scroll') out.push({ k: 's', n: Math.max(-10, Math.min(10, n)) });
+          }
+        } else {
+          const need = combo === 'both_fist' ? o.fistMs : o.holdMs;
+          if (!s.fired && t - s.since >= need) {
+            s.fired = true;
+            const a = bothMap[combo];
+            if (a === 'pause') { const p = !one.paused; one.setPaused(p); two.setPaused(p); out.push({ k: 'pause', paused: p }); }
+            else { out.push({ k: 'fired', g: combo, a }, ...actionEvents(a)); }
+          }
+        }
+        return { events: out, status: { hand: true, hands: 2, paused: one.paused, mode: 'both', gesture: combo, cursor: null, hold: combo === 'both_pinch' ? null : Math.min(1, (t - s.since) / (combo === 'both_fist' ? o.fistMs : o.holdMs)) } };
+      }
+    }
+    s.combo = null;
+    // ---- chaque main indépendamment
+    const r1 = one.update(prim?.lm || null, t);
+    const r2 = one.paused ? { events: two.reset(), status: { hand: !!sec } } : two.update(sec?.lm || null, t);
+    out.push(...r1.events, ...r2.events.map((e) => (e.k === 'fired' ? { ...e, hand: 2 } : e)));
+    // une pause demandée par l'une des mains s'applique aux deux
+    const p = [...r1.events, ...r2.events].filter((e) => e.k === 'pause').pop();
+    if (p) { one.setPaused(p.paused); two.setPaused(p.paused); }
+    return { events: out, status: { ...r1.status, hand: !!(prim || sec), hands: list.length, gesture2: r2.status?.gesture || null, mode2: r2.status?.mode } };
+  }
+  return {
+    update,
+    get paused() { return one.paused; },
+    reset() { return [...one.reset(), ...two.reset()]; },
   };
 }

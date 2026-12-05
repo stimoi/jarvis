@@ -527,7 +527,10 @@ function onWs(m) {
         // Après sa réponse il repasse en veille : il faut redire « Jarvis » (sauf si le mode conversation est activé).
         speak(m.text).then((finished) => {
           if (!finished) return; // interrompu : la suite est gérée par l'interruption
-          if (S.prefs.follow && S.voiceMode !== 'off' && S.approvals.length === 0) enterListening(7000);
+          // JARVIS a posé une question (ex. « quel est le contenu du mail ? ») : le micro reste ouvert pour la réponse,
+          // sans redire « Jarvis ». Sinon l'échange est terminé.
+          if (m.expectReply && S.voiceMode !== 'off' && S.approvals.length === 0) { beep(760, 0.08, 0.04); enterListening(12000); }
+          else if (S.prefs.follow && S.voiceMode !== 'off' && S.approvals.length === 0) enterListening(7000);
           else exchangeDone();
         });
       } else setTimeout(exchangeDone, 1500);
@@ -635,6 +638,7 @@ async function enterApp() {
       pairHooked = true;
       desktop.onRevoked?.(() => { if (S.token) logout(); });
       desktop.onToggleMic?.(() => toggleMic()); // menu de l'icône ou raccourci Ctrl+Alt+J
+      desktop.onOpenSettings?.(async (sec) => { await openSettings(); $(`#set-${sec}`)?.scrollIntoView({ block: 'start' }); });
       desktop.onGesture?.((a) => onGestureAction(a)); // geste de la main -> « écoute » / « tais-toi »
       watchWebcams();
     }
@@ -751,7 +755,7 @@ async function openSettings() {
     if (s.isAdmin) { loadInvites(); if (s.cloud) { loadProviders(); loadInfoSettings(); } }
   } catch {}
   await loadDevices();
-  loadVoices(); loadAccounts(); loadGoogle(); loadHands(); loadAvenox();
+  loadVoices(); loadAccounts(); loadApps(); loadGoogle(); loadHands(); loadAvenox();
   if (!d.open) d.showModal();
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
 }
@@ -846,6 +850,26 @@ async function watchWebcams() {
   });
 }
 
+// ---------------------------------------------------------------- applications connectées (connecteurs locaux)
+async function loadApps(force = false) {
+  const sec = $('#set-apps');
+  if (!desktop?.accounts) { sec.hidden = true; return; }
+  sec.hidden = false;
+  try {
+    const st = await desktop.accounts('apps-status', { force });
+    const on = st.connectors.filter((c) => c.enabled).length;
+    $('#apps-count').textContent = `— ${on} connecteur${on > 1 ? 's' : ''}, ${st.installed} applis${st.games ? `, ${st.games} jeux Steam` : ''}`;
+    const box = $('#apps-list'); box.replaceChildren();
+    for (const c of st.connectors.filter((x) => x.detected)) {
+      const row = document.createElement('label'); row.className = 'check';
+      const cb = document.createElement('input'); cb.type = 'checkbox'; cb.checked = c.enabled;
+      cb.onchange = async () => { try { await desktop.accounts('apps-set', { id: c.id, enabled: cb.checked }); loadApps(); } catch (e) { addMsg('error', e.message); } };
+      row.append(cb, ` ${c.icon} ${c.name} — ${Object.values(c.actions).slice(0, 4).join(', ')}`);
+      box.append(row);
+    }
+  } catch (e) { $('#apps-count').textContent = `— ${String(e.message).replace(/^Error invoking remote method '[^']+': (Error: )?/, '')}`; }
+}
+$('#btn-apps-scan').onclick = () => loadApps(true);
 async function loadVoices() {
   const box = $('#voice-list');
   try {

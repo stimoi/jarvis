@@ -166,6 +166,16 @@ try {
     assert.equal(m.origin, 'e2e'); assert.equal(m.via, 'voice');
   });
 
+  await step('conversation suivie : question [ATTENTE] -> expectReply ; réponse simple -> fin', async () => {
+    chat('jarvis envoie un mail');
+    const a = await next((x) => x.type === 'assistant_message');
+    assert.equal(a.text, 'Bien. Quel est le contenu du message ?'); assert.equal(a.expectReply, true);
+    chat('quelle heure il est');
+    const b = await next((x) => x.type === 'assistant_message');
+    assert.equal(b.expectReply, false);
+    const h = await (await fetch(`${base}/api/history`, { headers: { Authorization: `Bearer ${token}` } })).json();
+    assert.ok(!JSON.stringify(h).includes('[ATTENTE]'), 'marqueur jamais stocké ni affiché');
+  });
   await step('outil sûr (get_system_info) exécuté sans validation', async () => {
     chat('donne-moi le systeme');
     const r = await next((x) => x.type === 'tool_result' && x.name === 'get_system_info');

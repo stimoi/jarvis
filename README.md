@@ -53,6 +53,14 @@ Pour ajouter une clé de secours : Réglages → « IA de secours » (clé test�
   - **Tutoriel** interactif (Réglages → Tutoriel, ou `/hands/?mode=tuto`) : curseur d'entraînement, rien ne bouge sur le PC. Quand une webcam est branchée, JARVIS propose le tutoriel et l'activation.
   - Moteur de gestes : `web/js/gestures.js` (testé : `npm run test:gestures`) ; double clap : `ClapDetector` dans `web/js/wake.js` (`npm run test:clap`).
 
+## Conversations, deux mains, applis du PC, autonomie (v0.7.0)
+
+- **Conversations suivies** : quand JARVIS a besoin d'une précision (« Quel est le contenu du mail ? »), il termine par le marqueur `[ATTENTE]` (jamais affiché) et le micro reste ouvert 12 s pour la réponse, sans redire « Jarvis ». Après une simple réponse, l'échange est fini.
+- **Deux mains** : la main principale (droite, ou gauche pour les gauchers) tient le curseur ; la deuxième main a ses propres gestes et agit là où est le curseur ; gestes reliés : pincer des deux mains + écarter/rapprocher (zoom), deux poings 1 s (arrêt), deux index levés (écoute JARVIS), deux pouces, deux paumes. Tout est configurable (onglet « Gestes & actions », 3 sections).
+- **Applications connectées** (local, sans compte) : Spotify, Discord, Chrome, Edge, Firefox, Brave, VS Code, Steam (jeux installés), Explorateur, VLC, OBS, Word, Excel, PowerPoint, Bloc-notes, + toute appli du menu Démarrer (ouverture). Détectées et activées automatiquement ; annoncées après une installation ou une mise à jour ; Réglages → « Applications connectées » pour les désactiver. Outils `apps_list` / `app_do` (`agent/connectors.js`, test : `npm run test:connectors`).
+- **Autonomie à l'écran, image privée** : `screen_read` capture l'écran, le fait lire par l'OCR intégré de Windows **sur le PC**, efface l'image et ne renvoie que le texte + les coordonnées ; JARVIS enchaîne lecture -> clic -> saisie -> vérification (24 étapes max). `screenshot` (image envoyée au service d'IA) demande désormais une validation.
+- **Ouverture** : animation sur chaque écran au lancement de l'appli (pas au démarrage caché de Windows) ; Échap pour passer ; désactivable dans le menu de l'icône.
+
 ## Écran à distance (voir et piloter le PC, pensé pour le téléphone)
 
 Quand un PC est connecté, le bouton **🖥** du chat ouvre son écran **en direct**, en plein écran (et en paysage automatiquement sur téléphone).

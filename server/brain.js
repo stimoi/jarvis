@@ -1,11 +1,11 @@
 import { chat } from './ai.js';
 import { messages as store, memories } from './db.js';
 import { AGENT_TOOLS, SERVER_TOOLS, toOpenAITools } from '../shared/tools.js';
-import { systemPrompt } from '../shared/prompt.js';
+import { systemPrompt, splitAwait } from '../shared/prompt.js';
 
 export { systemPrompt };
 
-const MAX_STEPS = 14;
+const MAX_STEPS = 24; // assez pour agir seul à l’écran (lire, cliquer, taper, vérifier)
 const MAX_TOOL_TEXT = 20000;
 
 const clip = (s, n = MAX_TOOL_TEXT) => (s.length > n ? `${s.slice(0, n)}\n…[tronqué, ${s.length - n} caractères]` : s);
@@ -112,8 +112,10 @@ export class Brain {
     }
 
     if (final) {
+      const { text: shown, expectReply } = splitAwait(final);
+      final = shown;
       store.add(userId, 'assistant', final);
-      hub.toUser(userId, { type: 'assistant_message', text: final, origin, via, ts: Date.now() });
+      hub.toUser(userId, { type: 'assistant_message', text: final, expectReply, origin, via, ts: Date.now() });
     }
     hub.toUser(userId, { type: 'status', state: 'idle', origin });
   }

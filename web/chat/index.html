@@ -245,6 +245,12 @@
       <label class="check"><input type="checkbox" id="set-autoupd"> Télécharger automatiquement les mises à jour</label>
       <label class="check"><input type="checkbox" id="set-autorestart"> Redémarrer seul pour les installer</label>
     </div>
+    <div id="set-apps" hidden>
+      <h3>Applications connectées <span class="muted" id="apps-count"></span></h3>
+      <p class="muted">JARVIS pilote ces applis de ton PC (en local, sans compte) : « Jarvis, lance Rocket League », « cherche Daft Punk sur Spotify », « ouvre mes téléchargements »… Toute appli installée peut au moins être ouverte.</p>
+      <div id="apps-list" class="prov-list"></div>
+      <div class="row" style="margin-top:6px"><button class="btn" id="btn-apps-scan" type="button">Rechercher à nouveau</button></div>
+    </div>
     <div id="set-accounts" hidden>
       <h3>Boîte mail <span class="muted" id="acc-mail-state"></span></h3>
       <p class="muted">Identifiants chiffrés par Windows sur ce PC : ils ne passent jamais par le site. Utilise un <b>mot de passe d'application</b> (Gmail : activer la validation en 2 étapes puis créer un mot de passe d'application ; iCloud, Yahoo : idem).</p>

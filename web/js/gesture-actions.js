@@ -91,6 +91,15 @@ export const ACTIONS = [
 ];
 export const ACTION = Object.fromEntries(ACTIONS.map((a) => [a.id, a]));
 
+/** Gestes à deux mains (« reliées ») : détectés quand les deux mains sont visibles. */
+export const GESTURES_BOTH = [
+  { id: 'both_pinch', type: 'move', icon: '🤏🤏', label: 'Pincer des deux mains + écarter / rapprocher', how: 'Pince pouce + index des deux mains, puis écarte ou rapproche les mains.' },
+  { id: 'both_fist', type: 'hold', icon: '✊✊', label: 'Deux poings fermés (1 s)', how: 'Les deux mains en poing, tenues 1 seconde.' },
+  { id: 'both_thumbs_up', type: 'hold', icon: '👍👍', label: 'Deux pouces levés', how: 'Les deux pouces vers le haut.' },
+  { id: 'both_palms', type: 'hold', icon: '🙌', label: 'Deux mains ouvertes (1 s)', how: 'Les deux paumes face à la caméra, tenues 1 seconde.' },
+  { id: 'both_point', type: 'hold', icon: '☝️☝️', label: 'Deux index levés', how: 'Un index levé sur chaque main.' },
+];
+
 export const DEFAULT_MAP = {
   pinch_index: 'click', pinch_middle: 'right', pinch_ring: 'double', pinch_pinky: 'none',
   fist: 'pause', thumb_up: 'volume_up', thumb_down: 'volume_down', point: 'none', rock: 'playpause', shaka: 'jarvis_listen', pinky: 'none',
@@ -98,12 +107,21 @@ export const DEFAULT_MAP = {
   v_move: 'scroll',
 };
 
+/** Deuxième main (sans curseur : elle agit là où est le curseur de la main principale, comme sur un Meta Quest). */
+export const DEFAULT_MAP2 = {
+  pinch_index: 'click', pinch_middle: 'right', pinch_ring: 'none', pinch_pinky: 'none',
+  fist: 'none', thumb_up: 'next_track', thumb_down: 'prev_track', point: 'none', rock: 'none', shaka: 'none', pinky: 'none',
+  three_left: 'tab_prev', three_right: 'tab_next', three_up: 'none', three_down: 'none', push: 'none', pull: 'none',
+  v_move: 'volume',
+};
+export const DEFAULT_BOTH = { both_pinch: 'zoom', both_fist: 'hands_stop', both_thumbs_up: 'none', both_palms: 'none', both_point: 'jarvis_listen' };
+
 /** Réglages de sensibilité par défaut (curseurs de l'onglet « Réglages »). */
-export const DEFAULT_OPTS = { zoneSize: 0.64, smoothing: 1.2, pinch: 0.34, holdMs: 600, mirror: true, scrollGain: 40 };
+export const DEFAULT_OPTS = { zoneSize: 0.64, smoothing: 1.2, pinch: 0.34, holdMs: 600, mirror: true, scrollGain: 40, twoHands: true, primary: 'right' };
 
 /** Actions proposées pour un geste (les mouvements continus seulement pour « V + mouvement »). */
 export function actionsFor(g) {
-  const type = typeof g === 'string' ? GESTURES.find((x) => x.id === g)?.type : g.type;
+  const type = typeof g === 'string' ? [...GESTURES, ...GESTURES_BOTH].find((x) => x.id === g)?.type : g.type;
   // « Pause / reprise » seulement sur une pose ou un pincement : un balayage ne serait plus détecté une fois en pause
   return ACTIONS.filter((a) => (type === 'move' ? a.continuous || a.id === 'none' : !a.continuous && !(type === 'swipe' && a.id === 'pause')));
 }
@@ -112,8 +130,14 @@ export function actionsFor(g) {
 export function loadConfig(storage = globalThis.localStorage) {
   let saved = {};
   try { saved = JSON.parse(storage?.getItem('jv-gestures') || '{}') || {}; } catch {}
-  const map = { ...DEFAULT_MAP };
-  for (const [g, a] of Object.entries(saved.map || {})) if (g in DEFAULT_MAP && ACTION[a] && actionsFor(g).some((x) => x.id === a)) map[g] = a;
+  const clean = (defaults, given) => {
+    const m = { ...defaults };
+    for (const [g, a] of Object.entries(given || {})) if (g in defaults && ACTION[a] && actionsFor(g).some((x) => x.id === a)) m[g] = a;
+    return m;
+  };
+  const map = clean(DEFAULT_MAP, saved.map);
+  const map2 = clean(DEFAULT_MAP2, saved.map2);
+  const both = clean(DEFAULT_BOTH, saved.both);
   const opts = { ...DEFAULT_OPTS, ...(saved.opts || {}) };
   opts.zoneSize = Math.min(0.9, Math.max(0.3, Number(opts.zoneSize) || DEFAULT_OPTS.zoneSize));
   opts.smoothing = Math.min(4, Math.max(0.3, Number(opts.smoothing) || DEFAULT_OPTS.smoothing));
@@ -121,8 +145,10 @@ export function loadConfig(storage = globalThis.localStorage) {
   opts.holdMs = Math.min(2000, Math.max(250, Number(opts.holdMs) || DEFAULT_OPTS.holdMs));
   opts.scrollGain = Math.min(120, Math.max(10, Number(opts.scrollGain) || DEFAULT_OPTS.scrollGain));
   opts.mirror = opts.mirror !== false;
-  return { map, opts };
+  opts.twoHands = opts.twoHands !== false;
+  opts.primary = opts.primary === 'left' ? 'left' : 'right';
+  return { map, map2, both, opts };
 }
 export function saveConfig(cfg, storage = globalThis.localStorage) {
-  try { storage?.setItem('jv-gestures', JSON.stringify({ map: cfg.map, opts: cfg.opts })); } catch {}
+  try { storage?.setItem('jv-gestures', JSON.stringify({ map: cfg.map, map2: cfg.map2, both: cfg.both, opts: cfg.opts })); } catch {}
 }

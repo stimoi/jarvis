@@ -7,11 +7,11 @@ import { loadProviders } from './providers.js';
 import { AGENT_TOOLS, SERVER_TOOLS, INFO_TOOLS, GOOGLE_TOOLS, toOpenAITools } from '../../shared/tools.js';
 import { infoTool } from './info.js';
 import { googleTool, isConnected, NEEDS_APPROVAL, approvalSummary } from './google.js';
-import { systemPrompt } from '../../shared/prompt.js';
+import { systemPrompt, splitAwait } from '../../shared/prompt.js';
 import { rcOpts, cleanAppState } from '../../shared/rc.js';
 import { effectiveScopes, scopeForTool, scopeLabel, logEvent } from './avenox.js';
 
-const MAX_STEPS = 14;
+const MAX_STEPS = 24; // assez pour agir seul à l’écran (lire, cliquer, taper, vérifier)
 const MAX_TOOL_TEXT = 20000;
 const MAX_CHATS_PER_HOUR = 200;
 
@@ -434,8 +434,10 @@ export class UserHub extends DurableObject {
     }
 
     if (final) {
+      const { text: shown, expectReply } = splitAwait(final);
+      final = shown;
       this.sql.exec('INSERT INTO messages (role, content, ts) VALUES (?, ?, ?)', 'assistant', final, Date.now());
-      this.#toClients({ type: 'assistant_message', text: final, origin, via, ts: Date.now() });
+      this.#toClients({ type: 'assistant_message', text: final, expectReply, origin, via, ts: Date.now() });
     }
     this.#toClients({ type: 'status', state: 'idle', origin });
   }

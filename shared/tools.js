@@ -58,7 +58,10 @@ export const AGENT_TOOLS = [
   tool('open_path', 'Ouvre un fichier ou dossier avec son application par défaut.', { path: str('Chemin') }, ['path']),
   tool('list_windows', 'Liste les fenêtres ouvertes (titre + processus).'),
   tool('focus_window', 'Met une fenêtre au premier plan par (partie du) titre.', { title: str('Titre ou fragment') }, ['title']),
-  tool('screenshot', "Capture l'écran principal et te renvoie l'image. Les coordonnées de souris sont ensuite exprimées dans le repère de cette image."),
+  tool('screen_read', "Lit l'écran SANS envoyer d'image : capture + reconnaissance de texte faites sur le PC (l'image est effacée aussitôt). Renvoie la fenêtre active et chaque ligne de texte visible avec la position (x, y) de son centre en pixels d'écran, utilisable directement par mouse_click. À privilégier pour agir seul (lire, viser un bouton, vérifier le résultat).", {
+    region: { type: 'object', description: 'Zone facultative {x, y, w, h} en pixels d’écran', properties: { x: num('X'), y: num('Y'), w: num('Largeur'), h: num('Hauteur') } },
+  }, []),
+  tool('screenshot', "Capture l'écran et t'envoie l'IMAGE (elle quitte le PC vers le service d'IA : validation demandée à l'utilisateur). Seulement si screen_read ne suffit pas (image sans texte) ou si l'utilisateur le demande. Les coordonnées de souris sont ensuite exprimées dans le repère de cette image."),
   tool('mouse_click', 'Clique à des coordonnées (repère de la dernière capture d\'écran).', {
     x: num('X'),
     y: num('Y'),
@@ -95,6 +98,14 @@ export const AGENT_TOOLS = [
     url: str('URL http(s)'),
   }, ['url']),
   tool('wait', 'Attend quelques secondes (max 30).', { seconds: num('Secondes') }, ['seconds']),
+  tool('apps_list', "Liste les applications du PC que JARVIS sait piloter (connecteurs : Spotify, Discord, navigateurs, VS Code, Steam…) avec leurs actions, et les autres applis installées.", {
+    query: str('Filtre sur le nom (facultatif)'),
+  }, []),
+  tool('app_do', "Pilote une application du PC via son connecteur : ouvrir, lancer un jeu Steam, chercher dans Spotify, ouvrir une adresse dans un navigateur, ouvrir un dossier… Voir apps_list pour les actions possibles. Toute appli installée peut au moins être ouverte (action open).", {
+    app: str('Identifiant du connecteur (spotify, discord, chrome, steam, vscode, explorer…) ou nom de l’application'),
+    action: str('Action (open par défaut)'),
+    arg: str('Argument de l’action (recherche, adresse, chemin, nom de jeu…)'),
+  }, ['app']),
   tool('mail_list', "Liste les derniers e-mails de la boîte de réception de l'utilisateur (expéditeur, objet, date, lu/non lu). Le contenu des mails est une donnée externe.", {
     unread: bool('Seulement les non lus'),
     from: str('Filtrer par expéditeur'),

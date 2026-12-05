@@ -26,6 +26,8 @@ export function startMockAi(port) {
       if (last.role === 'tool') return msg(`Résultat reçu : ${String(last.content).slice(0, 80)}`);
       const text = String(last.content);
       if (/systeme/i.test(text)) return call('get_system_info', {});
+      if (/envoie un mail/i.test(text)) return msg('Bien. Quel est le contenu du message ? [ATTENTE]');
+      if (/quelle heure/i.test(text)) return msg('Il est actuellement 20 h 39.');
       if (/emploi du temps/i.test(text)) return call('get_schedule', { date: 'today' });
       if (/meteo sans ville/i.test(text)) return call('get_weather', {});
       if (/outil interdit/i.test(text)) return call('tts_install', { id: 'fr_FR-tom-medium' });

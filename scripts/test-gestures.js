@@ -2,7 +2,7 @@
 // Ne remplace pas un essai devant une vraie webcam (les vraies mains sont moins « propres »).
 import fs from 'node:fs';
 import assert from 'node:assert/strict';
-import { createGestures, fingersUp, poseOf } from '../web/js/gestures.js';
+import { createGestures, createDualGestures, fingersUp, poseOf } from '../web/js/gestures.js';
 import { GESTURES, ACTIONS, DEFAULT_MAP, actionsFor, loadConfig, saveConfig } from '../web/js/gesture-actions.js';
 
 /**
@@ -175,6 +175,19 @@ test('liste blanche des raccourcis de l’appli de bureau = raccourcis du catalo
   const needed = new Set([...ACTIONS.filter((a) => a.keys).map((a) => a.keys), 'volumeup', 'volumedown', 'ctrl+=', 'ctrl+-']);
   assert.deepEqual([...needed].filter((k) => !allowed.includes(k)), [], 'raccourcis manquants dans main.cjs');
   assert.deepEqual(allowed.filter((k) => !needed.has(k)), [], 'raccourcis en trop dans main.cjs');
+});
+
+const R = (o = {}) => ({ lm: hand({ x: 0.35, ...o }), label: 'Left' });
+const L = (o = {}) => ({ lm: hand({ x: 0.68, ...o }), label: 'Right' });
+const run2 = (g, frames) => frames.flatMap(([hs, t]) => g.update(hs, t).events);
+test('deux mains : la gauche clique sans bouger le curseur ; pincer des 2 mains + écarter = zoom ; 2 poings = arrêt', () => {
+  let g = createDualGestures(); run2(g, seq(0, 200, () => [R(), L()]));
+  assert.deepEqual(kinds(run2(g, [...seq(233, 330, () => [R(), L({ pinch: 'index' })]), ...seq(363, 450, () => [R(), L()])])), ['d:l', 'u:l']);
+  g = createDualGestures(); run2(g, seq(0, 200, () => [R(), L()]));
+  const z = kinds(run2(g, seq(233, 700, (t) => { const d = (t - 233) / 3000; return [R({ x: 0.35 - d, pinch: 'index' }), L({ x: 0.68 + d, pinch: 'index' })]; })));
+  assert.ok(z.includes('p:ctrl+=') && !z.includes('p:ctrl+-'), z.join());
+  g = createDualGestures(); run2(g, seq(0, 200, () => [R(), L()]));
+  assert.deepEqual(kinds(run2(g, seq(233, 1400, () => [R({ up: [0, 0, 0, 0, 0] }), L({ up: [0, 0, 0, 0, 0] })]))), ['stop']);
 });
 
 console.log(failures ? `\n${failures} échec(s)\n` : '\nTout est OK\n');

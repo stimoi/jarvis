@@ -10,12 +10,15 @@ import { ttsAvailable } from './tts.js';
 import { createRemote } from './remote.js';
 import { mailSetup, mailStatus, mailRemove } from './mail.js';
 import { messagingSetup, messagingStatus } from './messaging.js';
+import * as connectors from './connectors.js';
 
 async function accountOp(op, a) {
   if (op === 'status') return { mail: mailStatus(), messaging: messagingStatus() };
   if (op === 'mail-setup') return { mail: await mailSetup(a) };
   if (op === 'mail-remove') return { mail: mailRemove() };
   if (op === 'msg-setup') return { messaging: await messagingSetup(a) };
+  if (op === 'apps-status') return connectors.status(!!a.force);
+  if (op === 'apps-set') return connectors.setEnabled(String(a.id), !!a.enabled);
   throw new Error('Opération inconnue.');
 }
 

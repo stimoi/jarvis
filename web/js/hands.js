@@ -1,8 +1,8 @@
 // Contrôle par les mains : webcam -> MediaPipe Hand Landmarker (exécuté localement, rien n'est envoyé) -> gestes -> souris.
 //  • ?mode=tuto    : tutoriel interactif, curseur d'entraînement dans la page (le vrai PC ne bouge pas)
 //  • ?mode=control : mini-fenêtre de l'appli de bureau, les gestes pilotent la vraie souris (via l'agent local)
-import { createGestures } from './gestures.js';
-import { GESTURES, ACTION, actionsFor, loadConfig, saveConfig, DEFAULT_MAP, DEFAULT_OPTS } from './gesture-actions.js';
+import { createGestures, createDualGestures } from './gestures.js';
+import { GESTURES, GESTURES_BOTH, ACTION, actionsFor, loadConfig, saveConfig, DEFAULT_MAP, DEFAULT_MAP2, DEFAULT_BOTH, DEFAULT_OPTS } from './gesture-actions.js';
 
 const $ = (s) => document.querySelector(s);
 const desktop = window.jarvisDesktop || null;
@@ -44,12 +44,12 @@ navigator.mediaDevices?.addEventListener?.('devicechange', () => listCams().catc
 async function loadModel() {
   const { FilesetResolver, HandLandmarker } = await import(`${VENDOR}/vision_bundle.mjs`);
   const files = await FilesetResolver.forVisionTasks(VENDOR);
-  const opts = (delegate) => ({ baseOptions: { modelAssetPath: `${VENDOR}/hand_landmarker.task`, delegate }, runningMode: 'VIDEO', numHands: 1, minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.5 });
+  const opts = (delegate) => ({ baseOptions: { modelAssetPath: `${VENDOR}/hand_landmarker.task`, delegate }, runningMode: 'VIDEO', numHands: 2, minHandDetectionConfidence: 0.6, minHandPresenceConfidence: 0.6, minTrackingConfidence: 0.5 });
   try { return await HandLandmarker.createFromOptions(files, opts('GPU')); } catch { return HandLandmarker.createFromOptions(files, opts('CPU')); }
 }
 
 // ---------------------------------------------------------------- dessin
-function draw(lm, status) {
+function draw(hands, status) {
   const w = view.clientWidth; const h = view.clientHeight;
   if (view.width !== w || view.height !== h) { view.width = w; view.height = h; }
   ctx.save();
@@ -61,30 +61,38 @@ function draw(lm, status) {
     ctx.globalAlpha = MODE === 'control' ? 0.75 : 1;
     ctx.drawImage(video, (w - vw) / 2, (h - vh) / 2, vw, vh);
     ctx.globalAlpha = 1;
-    if (lm) {
-      const P = (p) => [(w - vw) / 2 + p.x * vw, (h - vh) / 2 + p.y * vh];
-      ctx.strokeStyle = status.paused ? '#ffb62e' : '#3de6ff'; ctx.lineWidth = 2;
+    const P = (p) => [(w - vw) / 2 + p.x * vw, (h - vh) / 2 + p.y * vh];
+    hands.forEach((hd, i) => {
+      const lm = hd.lm;
+      ctx.strokeStyle = status.paused ? '#ffb62e' : status.mode === 'both' ? '#38f0a8' : i === 0 ? '#3de6ff' : '#b18cff'; ctx.lineWidth = 2;
       for (const [a, b] of CONN) { const [x1, y1] = P(lm[a]); const [x2, y2] = P(lm[b]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); }
       ctx.fillStyle = status.mode === 'drag' ? '#38f0a8' : '#c4f4ff';
       for (const p of lm) { const [x, y] = P(p); ctx.beginPath(); ctx.arc(x, y, 3, 0, Math.PI * 2); ctx.fill(); }
+    });
+    // deux mains reliées : un trait entre les deux index
+    if (status.mode === 'both' && hands.length === 2) {
+      const [x1, y1] = P(hands[0].lm[8]); const [x2, y2] = P(hands[1].lm[8]);
+      ctx.strokeStyle = '#38f0a8'; ctx.setLineDash([6, 6]); ctx.beginPath(); ctx.moveTo(x1, y1); ctx.lineTo(x2, y2); ctx.stroke(); ctx.setLineDash([]);
     }
   }
   ctx.restore();
 }
 const LABEL = { point: 'Curseur', drag: 'Clic maintenu', right: 'Clic droit', pinch: 'Pincement', move: '« V » : monte / descends', swipe: 'Balayage', hold: 'Pose tenue…', paused: 'En pause (refais le geste de pause pour reprendre)', none: 'Montre ta main' };
-const GNAME = Object.fromEntries(GESTURES.map((g) => [g.id, g]));
+const GNAME = Object.fromEntries([...GESTURES, ...GESTURES_BOTH].map((g) => [g.id, g]));
 const POSE_ICON = { fist: '✊', thumb_up: '👍', thumb_down: '👎', point: '☝️', rock: '🤘', shaka: '🤙', pinky: '🫰', v_move: '✌️', three: '🖖' };
 
 // ---------------------------------------------------------------- boucle
 // Configuration (localStorage partagé entre les fenêtres de l'appli) : actions choisies + sensibilité
 let cfg = loadConfig();
 const engineOpts = () => ({ zoneSize: cfg.opts.zoneSize, smoothing: cfg.opts.smoothing, pinch: cfg.opts.pinch, holdMs: cfg.opts.holdMs, mirror: cfg.opts.mirror, scrollGain: cfg.opts.scrollGain });
-// contrôle : actions de l'utilisateur ; tutoriel : gestes par défaut (les étapes les enseignent) + aperçu des actions choisies
-let gestures = MODE === 'control' ? createGestures({ map: cfg.map, ...engineOpts() }) : createGestures({ map: DEFAULT_MAP, ...engineOpts() });
-let preview = MODE === 'control' ? null : createGestures({ map: cfg.map, ...engineOpts() });
+const dualOpts = () => ({ map: cfg.map, map2: cfg.map2, both: cfg.both, twoHands: cfg.opts.twoHands, primary: cfg.opts.primary, ...engineOpts() });
+// contrôle : actions de l'utilisateur (deux mains) ; tutoriel : gestes par défaut, une main (les étapes les enseignent)
+// + aperçu en direct des actions choisies (deux mains)
+let gestures = MODE === 'control' ? createDualGestures(dualOpts()) : createDualGestures({ map: DEFAULT_MAP, twoHands: false, ...engineOpts() });
+let preview = MODE === 'control' ? null : createDualGestures(dualOpts());
 function rebuild() {
-  if (MODE === 'control') { for (const ev of gestures.reset()) desktop.hands.input(ev); gestures = createGestures({ map: cfg.map, ...engineOpts() }); }
-  else { gestures = createGestures({ map: DEFAULT_MAP, ...engineOpts() }); preview = createGestures({ map: cfg.map, ...engineOpts() }); }
+  if (MODE === 'control') { for (const ev of gestures.reset()) desktop.hands.input(ev); gestures = createDualGestures(dualOpts()); }
+  else { gestures = createDualGestures({ map: DEFAULT_MAP, twoHands: false, ...engineOpts() }); preview = createDualGestures(dualOpts()); }
 }
 // réglages modifiés dans une autre fenêtre (tutoriel / configuration) : appliqués immédiatement
 window.addEventListener('storage', (e) => { if (e.key === 'jv-gestures') { cfg = loadConfig(); rebuild(); if (MODE !== 'control') { renderGestureList(); renderOpts(); } } });
@@ -112,13 +120,25 @@ function tick() {
   const t = performance.now();
   let res;
   try { res = model.detectForVideo(video, t); } catch { return; }
-  frame(res.landmarks?.[0] || null, t);
+  const labels = res.handedness || res.handednesses || [];
+  frame((res.landmarks || []).map((lm, i) => ({ lm, label: labels[i]?.[0]?.categoryName })), t);
 }
-function frame(lm, t) {
-  const { events, status } = gestures.update(lm, t);
-  draw(lm, status);
+/** Une image : `hands` = [{ lm, label }] (ou, pour les tests, les points d'une seule main / null). */
+function frame(hands, t) {
+  if (!Array.isArray(hands) || (hands.length && !hands[0]?.lm)) hands = hands ? [{ lm: hands }] : [];
+  // le tutoriel suit la main principale (une seule main) ; le contrôle et l'aperçu utilisent les deux
+  const tutoHands = MODE === 'control' ? hands : pickPrimary(hands);
+  const { events, status } = gestures.update(tutoHands, t);
+  draw(hands, status);
   if (MODE === 'control') control(events, status);
-  else { tutorial(events, status, lm, t); livePreview(lm, t); }
+  else { tutorial(events, status, tutoHands[0]?.lm || null, t); livePreview(hands, t); }
+}
+/** Main principale (droite par défaut) quand deux mains sont visibles. */
+function pickPrimary(hands) {
+  if (hands.length < 2) return hands;
+  const mx = (h) => { const x = (h.lm[5].x + h.lm[9].x) / 2; return cfg.opts.mirror ? 1 - x : x; };
+  const sorted = [...hands].sort((a, b) => mx(a) - mx(b));
+  return [cfg.opts.primary === 'left' ? sorted[0] : sorted[sorted.length - 1]];
 }
 if (MODE === 'tuto') window.__hands = { frame }; // tests du tutoriel avec des mains synthétiques (aucun effet sur le PC)
 
@@ -216,11 +236,23 @@ function showTab(id) {
 
 // ---------------------------------------------------------------- onglet « Gestes & actions »
 const rows = {};
+const SECTIONS = [
+  { key: '1', map: 'map', title: 'Main principale (curseur)', list: GESTURES },
+  { key: '2', map: 'map2', title: 'Deuxième main (agit là où est le curseur)', list: GESTURES },
+  { key: 'b', map: 'both', title: 'Les deux mains ensemble', list: GESTURES_BOTH },
+];
 function renderGestureList() {
   const box = $('#g-list'); if (!box) return;
   box.replaceChildren();
-  for (const g of GESTURES) {
-    const row = document.createElement('div'); row.className = 'g-row'; rows[g.id] = row;
+  for (const sec of SECTIONS) {
+    const h = document.createElement('h4'); h.className = 'g-sec'; h.textContent = sec.title; box.append(h);
+    if (sec.key !== '1' && !cfg.opts.twoHands) { const p = document.createElement('p'); p.className = 'muted small'; p.textContent = 'Deuxième main désactivée (onglet Réglages).'; box.append(p); continue; }
+    for (const g of sec.list) renderRow(box, sec, g);
+  }
+}
+function renderRow(box, sec, g) {
+  {
+    const row = document.createElement('div'); row.className = 'g-row'; rows[`${sec.key}:${g.id}`] = row;
     const ic = document.createElement('span'); ic.className = 'ic'; ic.textContent = g.icon;
     const nm = document.createElement('span'); nm.className = 'nm'; nm.textContent = g.label;
     const how = document.createElement('small'); how.textContent = g.how; nm.append(how);
@@ -230,24 +262,26 @@ function renderGestureList() {
       if (a.group !== group?.label) { group = document.createElement('optgroup'); group.label = a.group; sel.append(group); }
       group.append(new Option(a.label, a.id));
     }
-    sel.value = cfg.map[g.id];
-    sel.onchange = () => { cfg.map[g.id] = sel.value; saveConfig(cfg); rebuild(); };
+    sel.value = cfg[sec.map][g.id];
+    sel.onchange = () => { cfg[sec.map][g.id] = sel.value; saveConfig(cfg); rebuild(); };
     row.append(ic, nm, sel); box.append(row);
   }
 }
-$('#g-reset')?.addEventListener('click', () => { cfg.map = { ...DEFAULT_MAP }; saveConfig(cfg); rebuild(); renderGestureList(); });
+$('#g-reset')?.addEventListener('click', () => { cfg.map = { ...DEFAULT_MAP }; cfg.map2 = { ...DEFAULT_MAP2 }; cfg.both = { ...DEFAULT_BOTH }; saveConfig(cfg); rebuild(); renderGestureList(); });
 let fireTimer = null;
-function livePreview(lm, t) {
+function livePreview(hands, t) {
   if (!preview) return;
-  const { events, status } = preview.update(lm, t);
-  const live = status.gesture === 'three' ? null : status.gesture;
-  for (const [id, row] of Object.entries(rows)) row.classList.toggle('live', id === live || (status.mode === 'move' && id === 'v_move'));
+  const { events, status } = preview.update(hands, t);
+  const g1 = status.mode === 'both' ? `b:${status.gesture}` : status.gesture && status.gesture !== 'three' ? `1:${status.gesture}` : status.mode === 'move' ? '1:v_move' : null;
+  const g2 = status.gesture2 && status.gesture2 !== 'three' ? `2:${status.gesture2}` : status.mode2 === 'move' ? '2:v_move' : null;
+  for (const [id, row] of Object.entries(rows)) row.classList.toggle('live', id === g1 || id === g2);
   for (const ev of events) {
     if (ev.k !== 'fired' && ev.k !== 'pause') continue;
     const id = ev.k === 'pause' ? Object.keys(cfg.map).find((g) => cfg.map[g] === 'pause') : ev.g;
+    const key = ev.k === 'pause' ? `1:${id}` : String(ev.g).startsWith('both_') ? `b:${ev.g}` : `${ev.hand === 2 ? 2 : 1}:${ev.g}`;
     const label = ev.k === 'pause' ? (ev.paused ? 'Pause' : 'Reprise') : ACTION[ev.a]?.label;
-    const box = $('#g-fired'); box.hidden = false; box.textContent = `${GNAME[id]?.icon || ''} ${GNAME[id]?.label || id} → ${label}`;
-    rows[id]?.classList.add('fire');
+    const box = $('#g-fired'); box.hidden = false; box.textContent = `${ev.hand === 2 ? '2e main · ' : ''}${GNAME[id]?.icon || ''} ${GNAME[id]?.label || id} → ${label}`;
+    rows[key]?.classList.add('fire');
     clearTimeout(fireTimer); fireTimer = setTimeout(() => { Object.values(rows).forEach((r) => r.classList.remove('fire')); }, 900);
   }
 }
@@ -270,6 +304,8 @@ function renderOpts() {
     el.onchange = () => { saveConfig(cfg); rebuild(); };
   }
   const m = $('#o-mirror'); if (m) { m.checked = cfg.opts.mirror; m.onchange = () => { cfg.opts.mirror = m.checked; saveConfig(cfg); rebuild(); }; }
+  const two = $('#o-two'); if (two) { two.checked = cfg.opts.twoHands; two.onchange = () => { cfg.opts.twoHands = two.checked; saveConfig(cfg); rebuild(); renderGestureList(); }; }
+  const pr = $('#o-primary'); if (pr) { pr.value = cfg.opts.primary; pr.onchange = () => { cfg.opts.primary = pr.value; saveConfig(cfg); rebuild(); }; }
 }
 $('#o-reset')?.addEventListener('click', () => { cfg.opts = { ...DEFAULT_OPTS }; saveConfig(cfg); rebuild(); renderOpts(); });
 

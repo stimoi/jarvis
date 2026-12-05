@@ -49,3 +49,5 @@ body.control::after { display: none; }
 .g-row.live { border-color: var(--cyan); background: #3de6ff1a; } .g-row.fire { border-color: var(--ok); background: #38f0a826; }
 .g-fired { font: .9rem var(--mono); color: var(--ok); border: 1px solid var(--ok); padding: 6px 10px; }
 .ctl-fired { position: absolute; left: 8px; top: 8px; font: .8rem var(--mono); color: #00131f; background: var(--ok); padding: 2px 8px; }
+
+.g-sec { margin: 14px 0 4px; font-size: .78rem; letter-spacing: .14em; text-transform: uppercase; color: var(--cyan); }

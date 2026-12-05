@@ -19,8 +19,8 @@ export const SCOPE_TOOLS = {
   'jarvis:commands': ['run_command', 'kill_process', 'power'],
   'jarvis:files.read': ['read_file', 'list_dir', 'search_files', 'view_image', 'open_path'],
   'jarvis:files.write': ['write_file', 'delete_path', 'move_path', 'copy_path', 'make_dir'],
-  'jarvis:apps': ['open_app', 'open_url', 'list_windows', 'focus_window'],
-  'jarvis:system': ['screenshot', 'mouse_click', 'mouse_move', 'mouse_scroll', 'keyboard_type', 'key_press', 'clipboard_read', 'clipboard_write', 'set_volume', 'media_control', 'notify'],
+  'jarvis:apps': ['open_app', 'open_url', 'list_windows', 'focus_window', 'apps_list', 'app_do'],
+  'jarvis:system': ['screen_read', 'screenshot', 'mouse_click', 'mouse_move', 'mouse_scroll', 'keyboard_type', 'key_press', 'clipboard_read', 'clipboard_write', 'set_volume', 'media_control', 'notify'],
   'jarvis:dashboard': ['get_system_info', 'list_processes'],
   'jarvis:messages': ['mail_list', 'mail_read', 'mail_send', 'send_message', 'gmail_list', 'gmail_read', 'gmail_send', 'gcal_list', 'gcal_create'],
 };
