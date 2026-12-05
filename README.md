@@ -156,3 +156,13 @@ scripts/   e2e.js, package.js, publish-app.js, live-check.js, make-icons.js
 - Boîte mail : testée contre de faux serveurs IMAP/SMTP, pas contre une vraie boîte. Outlook/Hotmail personnels imposent parfois OAuth (mot de passe d'application refusé).
 - Pas de jeu vidéo automatisé (Fortnite…) : trop lent via une IA de chat et contraire aux règles anti-triche.
 - Les noms de modèles gratuits évoluent : `AI_CHAT_MODEL` / `AI_FALLBACK_MODELS` (variables du Worker) permettent d'ajuster.
+
+## Avenox Account
+
+« Se connecter avec Avenox » (account.avenox.fr, OpenID Connect + PKCE) : à la première connexion, le compte
+Avenox est relié au compte J.A.R.V.I.S. existant (mot de passe demandé une fois). Les permissions `jarvis:*`
+accordées dans Avenox limitent les outils proposés au modèle et sont revérifiées côté serveur avant chaque
+action ; elles se retirent une par une sur account.avenox.fr/jarvis (effet immédiat). Avenox Account liste
+aussi les PC associés, permet d'en dissocier un et affiche l'historique des actions (nom de l'action seulement).
+Code : `cloud/src/avenox.js` · test : `npm run test:avenox` · secrets : `AVENOX_CLIENT_SECRET`, `JARVIS_LINK_SECRET`.
+Uniquement dans le Worker (jarvis.avenox.fr) : le serveur local `server/` n'a pas cette intégration.

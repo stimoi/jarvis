@@ -9,6 +9,7 @@ import { infoTool } from './info.js';
 import { googleTool, isConnected, NEEDS_APPROVAL, approvalSummary } from './google.js';
 import { systemPrompt } from '../../shared/prompt.js';
 import { rcOpts, cleanAppState } from '../../shared/rc.js';
+import { effectiveScopes, scopeForTool, scopeLabel, logEvent } from './avenox.js';
 
 const MAX_STEPS = 14;
 const MAX_TOOL_TEXT = 20000;
@@ -37,6 +38,17 @@ export class UserHub extends DurableObject {
     this.queue = [];
     this.busy = false;
     this.abort = null;
+    this.avScopes = undefined; // permissions Avenox en cache (null = compte non relié)
+  }
+
+  /** Permissions Avenox de l'utilisateur (null = compte non relié : pas de restriction Avenox). */
+  async #scopes() {
+    const uid = Number(this.#meta('userId'));
+    this.avScopes = uid ? await effectiveScopes(this.env, uid).catch(() => this.avScopes ?? new Set()) : null;
+    return this.avScopes;
+  }
+  #can(scope) {
+    return this.avScopes === null || this.avScopes === undefined ? this.avScopes === null : this.avScopes.has(scope);
   }
 
   // ---------------------------------------------------------------- helpers WebSocket
@@ -56,7 +68,7 @@ export class UserHub extends DurableObject {
     this.#toClients({ type: 'state', agents: this.#agentList(), busy: this.busy });
   }
   #syncStatsSub() {
-    const on = this.#sockets('client').length > 0;
+    const on = this.#sockets('client').length > 0 && this.#can('jarvis:dashboard');
     for (const a of this.#agents()) send(a.ws, { type: 'stats_sub', on });
   }
   #meta(k, v) {
@@ -73,6 +85,23 @@ export class UserHub extends DurableObject {
   }
   agentIds() {
     return this.#agents().map((a) => a.deviceId);
+  }
+  /** Avenox Account a retiré une permission (scope) ou tout l'accès (null) : effet immédiat. */
+  async avenoxRevoked(scope) {
+    await this.#scopes();
+    if (scope === null) {
+      this.queue = [];
+      this.abort?.abort();
+    }
+    if (scope === null || scope === 'jarvis:remote') {
+      for (const ws of this.#sockets('client')) {
+        const att = ws.deserializeAttachment() || {};
+        if (att.rc) { ws.serializeAttachment({ ...att, rc: null }); send(ws, { type: 'rc_error', message: 'Écran à distance désactivé depuis Avenox Account.' }); }
+      }
+      this.#rcSync();
+    }
+    this.#syncStatsSub();
+    this.#toClients({ type: 'error', message: scope ? `Permission « ${scopeLabel(scope)} » retirée depuis Avenox Account.` : "Accès de J.A.R.V.I.S. révoqué depuis Avenox Account : plus aucune action sur tes PC." });
   }
   kick(deviceId) {
     for (const a of this.#agents()) if (a.deviceId === deviceId) a.ws.close(4003, 'revoked');
@@ -128,6 +157,7 @@ export class UserHub extends DurableObject {
       send(server, { type: 'state', agents: this.#agentList(), busy: this.busy });
       for (const a of this.approvals.values()) send(server, { type: 'approval_request', ...a.request });
     }
+    await this.#scopes();
     this.#pushState();
     this.#syncStatsSub();
     this.#rcSync();
@@ -153,6 +183,7 @@ export class UserHub extends DurableObject {
     } catch {
       return;
     }
+    if (this.avScopes === undefined) await this.#scopes(); // réveil après hibernation
     if (att.role === 'agent') this.#fromAgent(ws, att, msg);
     else this.#fromClient(ws, att, msg);
   }
@@ -168,6 +199,7 @@ export class UserHub extends DurableObject {
 
   async webSocketClose(ws, code, reason) {
     try { ws.close(code, reason); } catch {}
+    if (this.avScopes === undefined) await this.#scopes().catch(() => {});
     this.#closed(ws);
   }
   async webSocketError(ws) {
@@ -215,7 +247,7 @@ export class UserHub extends DurableObject {
       });
       this.#pushState();
     } else if (msg.type === 'stats') {
-      this.#toClients({ type: 'stats', agentId: att.deviceId, stats: msg.stats });
+      if (this.#can('jarvis:dashboard')) this.#toClients({ type: 'stats', agentId: att.deviceId, stats: msg.stats });
     } else if (msg.type === 'app_status') {
       this.#toClients({ type: 'app_status', agentId: att.deviceId, state: cleanAppState(msg.state) });
     } else if (msg.type === 'rc_error') {
@@ -252,18 +284,19 @@ export class UserHub extends DurableObject {
     if (msg.type === 'rc_start') {
       const agentId = String(msg.agentId || '');
       if (!this.#agents().some((a) => a.deviceId === agentId)) return send(ws, { type: 'rc_error', message: "Le PC n'est pas connecté." });
+      if (!this.#can('jarvis:remote')) return send(ws, { type: 'rc_error', message: 'Permission « écran à distance » non accordée dans Avenox Account.' });
       ws.serializeAttachment({ ...att, rc: agentId, rcOpts: rcOpts(msg.opts) });
       send(ws, { type: 'rc_started', agentId });
       this.#rcSync();
     } else if (msg.type === 'app_cmd') { // mise à jour de l'appli de bureau demandée depuis le site/téléphone
       const a = this.#agents().find((x) => x.deviceId === String(msg.agentId || ''));
-      if (a) send(a.ws, { type: 'app_cmd', cmd: msg.cmd === 'update' ? 'update' : 'check' });
+      if (a && this.#can('jarvis:system')) send(a.ws, { type: 'app_cmd', cmd: msg.cmd === 'update' ? 'update' : 'check' });
     } else if (msg.type === 'rc_stop') {
       ws.serializeAttachment({ ...att, rc: null });
       this.#rcSync();
     } else if (msg.type === 'rc_input') {
       const a = att.rc && this.#agents().find((x) => x.deviceId === att.rc);
-      if (a) send(a.ws, { type: 'rc_input', ev: msg.ev });
+      if (a && this.#can('jarvis:remote')) send(a.ws, { type: 'rc_input', ev: msg.ev });
     } else if (msg.type === 'chat') {
       if (typeof msg.text === 'string' && msg.text.trim()) this.#enqueue(msg);
     } else if (msg.type === 'cancel') {
@@ -358,7 +391,10 @@ export class UserHub extends DurableObject {
       { role: 'user', content: text },
     ];
     const google = await isConnected(this.env, Number(this.#meta('userId'))).catch(() => false);
-    const tools = toOpenAITools([...(agent ? AGENT_TOOLS : []), ...SERVER_TOOLS, ...INFO_TOOLS, ...(google ? GOOGLE_TOOLS : [])]);
+    // Compte relié à Avenox : seuls les outils couverts par les permissions accordées sont proposés au modèle.
+    const scopes = await this.#scopes();
+    const permitted = (t) => { const s = scopeForTool(t.name); return !s || scopes === null || scopes.has(s); };
+    const tools = toOpenAITools([...(agent ? AGENT_TOOLS : []), ...SERVER_TOOLS, ...INFO_TOOLS, ...(google ? GOOGLE_TOOLS : [])].filter(permitted));
     const ai = await loadProviders(this.env);
 
     let final = '';
@@ -375,7 +411,7 @@ export class UserHub extends DurableObject {
         const images = [];
         for (const call of msg.tool_calls) {
           if (ac.signal.aborted) throw new Error('abort');
-          const { text: out, image } = await this.#runTool(agent, call, origin);
+          const { text: out, image } = await this.#runTool(agent, call, origin, scopes);
           convo.push({ role: 'tool', tool_call_id: call.id, content: clip(out) });
           if (image) images.push(image);
         }
@@ -404,8 +440,16 @@ export class UserHub extends DurableObject {
     this.#toClients({ type: 'status', state: 'idle', origin });
   }
 
-  async #runTool(agent, call, origin) {
+  async #runTool(agent, call, origin, scopes = null) {
     const name = call.function?.name;
+    // Double contrôle côté serveur : un outil hors permissions est refusé même si le modèle l'appelle.
+    const need = scopeForTool(name);
+    if (need && scopes !== null && !scopes.has(need)) {
+      const uid = Number(this.#meta('userId'));
+      await logEvent(this.env, uid, 'denied', `Action « ${name} » refusée : permission « ${scopeLabel(need)} » non accordée`, agent?.name);
+      this.#toClients({ type: 'tool_result', id: call.id, name, ok: false, preview: 'Permission non accordée', origin });
+      return { text: `Erreur : permission « ${scopeLabel(need)} » non accordée dans Avenox Account (account.avenox.fr/jarvis).` };
+    }
     let args = {};
     try {
       args = JSON.parse(call.function?.arguments || '{}');
@@ -445,6 +489,8 @@ export class UserHub extends DurableObject {
       out = { text: `Erreur : ${e.message}` };
     }
     this.#toClients({ type: 'tool_result', id: call.id, name, ok: !out.text.startsWith('Erreur'), preview: out.text.slice(0, 300), origin });
+    // Historique visible dans Avenox Account (nom de l'action uniquement, jamais ses arguments ni son résultat).
+    if (need && scopes !== null) await logEvent(this.env, Number(this.#meta('userId')), 'action', `Action « ${name} » ${out.text.startsWith('Erreur') ? 'échouée' : 'exécutée'}`, agent?.name);
     return out;
   }
 }

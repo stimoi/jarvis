@@ -751,7 +751,7 @@ async function openSettings() {
     if (s.isAdmin) { loadInvites(); if (s.cloud) { loadProviders(); loadInfoSettings(); } }
   } catch {}
   await loadDevices();
-  loadVoices(); loadAccounts(); loadGoogle(); loadHands();
+  loadVoices(); loadAccounts(); loadGoogle(); loadHands(); loadAvenox();
   if (!d.open) d.showModal();
   if ('Notification' in window && Notification.permission === 'default') Notification.requestPermission();
 }
@@ -952,6 +952,26 @@ async function loadProviders() {
       box.append(row);
     }
   } catch { $('#set-providers').hidden = true; }
+}
+// Compte Avenox : état de la liaison et permissions accordées (gérées dans Avenox Account).
+async function loadAvenox() {
+  const sec = $('#set-avenox');
+  try {
+    const a = await json('/api/avenox-link');
+    sec.hidden = !a.available && !a.linked;
+    const st = { active: '— relié', reauth: '— reconnexion demandée', revoked: '— accès révoqué' }[a.status] || '';
+    $('#avenox-state').textContent = st;
+    if (a.linked) {
+      $('#avenox-info').textContent = a.labels.length
+        ? `Permissions accordées : ${a.labels.join(', ')}.${a.missing.length ? ` Non accordées : ${a.missing.map((m) => m.label).join(', ')}.` : ''}`
+        : "Aucune permission accordée : J.A.R.V.I.S. ne peut plus agir sur tes PC. Reconnecte-toi avec Avenox pour lui en redonner.";
+      // Reconnexion : on redemande seulement les permissions encore accordées (sauf si toutes ont été retirées).
+      $('#btn-avenox').textContent = a.status === 'active' ? 'Redemander toutes les permissions' : 'Se reconnecter avec Avenox';
+      $('#btn-avenox').href = a.status === 'reauth' && a.scopes.length ? `/auth/avenox/start?scope=${encodeURIComponent(a.scopes.join(' '))}` : '/auth/avenox/start';
+      $('#btn-avenox-account').href = a.accountUrl;
+      $('#btn-avenox-account').hidden = false;
+    }
+  } catch { sec.hidden = true; }
 }
 // Compte Google (Gmail + Agenda) : la connexion passe par Google puis revient sur /chat/?google=…
 async function loadGoogle() {

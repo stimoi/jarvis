@@ -30,7 +30,8 @@
         "cf:deploy": "wrangler deploy",
         "test:worker": "node scripts/e2e.js --worker",
         "publish:app": "node scripts/publish-app.js",
-        "test:remote": "node scripts/e2e-remote.js"
+        "test:remote": "node scripts/e2e-remote.js",
+        "test:avenox": "node scripts/test-avenox.js"
     },
     "dependencies": {
         "express": "^4.21.2",

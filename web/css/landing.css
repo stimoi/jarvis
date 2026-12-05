@@ -54,3 +54,7 @@ footer.foot { border-top: 1px solid var(--line2); padding: 26px 0 40px; color: v
   .nav .links a.l { display: none; }
   .logo { letter-spacing: .3em; font-size: 1rem; }
 }
+
+.avx-or { margin: 14px 0 8px; font-size: .8rem; }
+.avx-btn { display: block; width: 100%; text-align: center; text-decoration: none; }
+.avx-note { margin-top: 10px; font-size: .85rem; }

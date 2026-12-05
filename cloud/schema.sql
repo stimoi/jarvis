@@ -37,3 +37,33 @@ CREATE TABLE IF NOT EXISTS google_accounts (
   scopes TEXT NOT NULL,
   created_at INTEGER NOT NULL
 );
+-- Avenox Account : liaison du compte, tickets de connexion à usage unique, historique visible dans Avenox.
+CREATE TABLE IF NOT EXISTS avenox_links (
+  user_id INTEGER PRIMARY KEY,
+  sub TEXT NOT NULL UNIQUE,
+  scope TEXT NOT NULL DEFAULT '',
+  refresh_enc TEXT,
+  status TEXT NOT NULL DEFAULT 'active',
+  linked_at INTEGER NOT NULL,
+  checked_at INTEGER NOT NULL,
+  revoked_at INTEGER
+);
+CREATE TABLE IF NOT EXISTS avenox_pending (
+  ticket_hash TEXT PRIMARY KEY,
+  kind TEXT NOT NULL,
+  sub TEXT NOT NULL,
+  user_id INTEGER,
+  scope TEXT NOT NULL DEFAULT '',
+  refresh_enc TEXT,
+  name TEXT,
+  expires_at INTEGER NOT NULL
+);
+CREATE TABLE IF NOT EXISTS avenox_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL,
+  kind TEXT NOT NULL,
+  label TEXT NOT NULL,
+  device TEXT,
+  created_at INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS avenox_events_user ON avenox_events(user_id, id);

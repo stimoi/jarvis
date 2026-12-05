@@ -8,14 +8,18 @@
   // Valeurs publiques de la connexion Google (le secret GOOGLE_CLIENT_SECRET reste dans le tableau de bord)
   "vars": {
     "GOOGLE_CLIENT_ID": "117257485601-q7apvlc7s7hcvae4i7nk3j9eufbg71qo.apps.googleusercontent.com",
-    "GOOGLE_REDIRECT_URI": "https://jarvis.avenox.fr/auth/google/callback"
+    "GOOGLE_REDIRECT_URI": "https://jarvis.avenox.fr/auth/google/callback",
+    // Avenox Account (OpenID Connect). Secrets : AVENOX_CLIENT_SECRET, JARVIS_LINK_SECRET (wrangler secret put).
+    "AVENOX_ISSUER": "https://account.avenox.fr",
+    "AVENOX_CLIENT_ID": "jarvis",
+    "AVENOX_REDIRECT_URI": "https://jarvis.avenox.fr/auth/avenox/callback"
   },
   "assets": {
     "directory": "./web",
     "binding": "ASSETS",
     "html_handling": "auto-trailing-slash",
     "not_found_handling": "none",
-    "run_worker_first": ["/api/*", "/ws", "/downloads/*", "/auth/google/*"]
+    "run_worker_first": ["/api/*", "/ws", "/downloads/*", "/auth/google/*", "/auth/avenox/*"]
   },
   "durable_objects": {
     "bindings": [{ "name": "HUB", "class_name": "UserHub" }]

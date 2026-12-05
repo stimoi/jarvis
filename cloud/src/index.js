@@ -7,6 +7,7 @@ import { hashPassword, verifyPassword, signToken, verifyToken, sha256hex, random
 import { loadInfo, publicInfo, saveInfo, dashData } from './info.js';
 import { getEnv, providersStatus, saveKey, deleteKey, transcribeWorkersAi } from './providers.js';
 import { authUrl, handleCallback, status as googleStatus, disconnect as googleDisconnect } from './google.js';
+import * as avenox from './avenox.js';
 
 export { UserHub };
 
@@ -25,6 +26,7 @@ const ip = (req) => req.headers.get('CF-Connecting-IP') || 'local';
 async function userFromToken(env, token) {
   const p = await verifyToken(token, env.JWT_SECRET);
   if (!p || p.kind !== 'user') return null;
+  if (await avenox.sessionRevoked(env, p)) return null; // session ouverte via Avenox, accès révoqué depuis
   return (await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(p.sub).first()) || null;
 }
 
@@ -58,11 +60,23 @@ async function api(req, env, url) {
   if (path === '/api/config') {
     const n = (await env.DB.prepare('SELECT COUNT(*) AS n FROM users').first()).n;
     const ai = await aiConf(env);
-    return json({ allowSignup: true, firstUser: n === 0, inviteRequired: n === 0 || env.SIGNUP !== 'open', hasKey: !!ai.key, provider: ai.provider });
+    return json({ allowSignup: true, firstUser: n === 0, inviteRequired: n === 0 || env.SIGNUP !== 'open', hasKey: !!ai.key, provider: ai.provider, avenox: avenox.avenoxReady(env) });
+  }
+
+  // ---------- Avenox Account ----------
+  if (path.startsWith('/api/avenox/')) return avenox.handleConnector(req, env, url, (id) => hub(env, id));
+  if (path === '/api/auth/avenox/redeem' && m === 'POST') {
+    const k = `avx:${ip(req)}`;
+    if (await tooMany(env, k, 20)) return json({ error: 'Trop de tentatives, réessaie plus tard.' }, 429);
+    await noteAttempt(env, k);
+    const r = await avenox.redeemLogin(env, (await readBody(req)).ticket);
+    if (!r) return json({ error: 'Lien de connexion Avenox expiré : recommence.' }, 400);
+    const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(r.userId).first();
+    return json({ token: r.token, user: publicUser(user) });
   }
 
   if (path === '/api/register' && m === 'POST') {
-    const { username, password, invite } = await readBody(req);
+    const { username, password, invite, avenoxTicket } = await readBody(req);
     const k = `reg:${ip(req)}`;
     if (await tooMany(env, k, 8)) return json({ error: 'Trop de tentatives, réessaie plus tard.' }, 429);
     await noteAttempt(env, k);
@@ -84,11 +98,12 @@ async function api(req, env, url) {
     const id = r.meta.last_row_id;
     if (inv) await env.DB.prepare('UPDATE invites SET used_by = ?, used_at = ? WHERE code = ?').bind(id, Date.now(), inv.code).run();
     const user = await env.DB.prepare('SELECT * FROM users WHERE id = ?').bind(id).first();
-    return json({ token: await signToken({ sub: id, kind: 'user' }, env.JWT_SECRET), user: publicUser(user) });
+    const linked = avenoxTicket ? await avenox.redeemLink(env, avenoxTicket, id) : null;
+    return json({ token: await signToken({ sub: id, kind: 'user' }, env.JWT_SECRET), user: publicUser(user), avenox: linked });
   }
 
   if (path === '/api/login' && m === 'POST') {
-    const { username, password } = await readBody(req);
+    const { username, password, avenoxTicket } = await readBody(req);
     const k1 = `login:${ip(req)}`;
     const k2 = `login:u:${String(username || '').toLowerCase()}`;
     if ((await tooMany(env, k1, 15)) || (await tooMany(env, k2, 8))) return json({ error: 'Trop de tentatives, réessaie plus tard.' }, 429);
@@ -99,7 +114,10 @@ async function api(req, env, url) {
       return json({ error: 'Identifiants incorrects.' }, 401);
     }
     await env.DB.prepare('DELETE FROM attempts WHERE key = ?').bind(k2).run();
-    return json({ token: await signToken({ sub: user.id, kind: 'user' }, env.JWT_SECRET), user: publicUser(user) });
+    // Liaison Avenox : le mot de passe prouve que ce compte J.A.R.V.I.S. appartient à la personne connectée sur Avenox.
+    const linked = avenoxTicket ? await avenox.redeemLink(env, avenoxTicket, user.id) : null;
+    if (linked?.error) return json({ error: linked.error }, 409);
+    return json({ token: await signToken({ sub: user.id, kind: 'user' }, env.JWT_SECRET), user: publicUser(user), avenox: linked });
   }
 
   // ---------- Authentifié ----------
@@ -107,6 +125,7 @@ async function api(req, env, url) {
   if (!user) return json({ error: 'Non authentifié' }, 401);
 
   if (path === '/api/me') return json({ user: publicUser(user) });
+  if (path === '/api/avenox-link' && m === 'GET') return json(await avenox.linkStatus(env, user.id));
 
   if (path === '/api/history') {
     const stub = hub(env, user.id);
@@ -128,12 +147,15 @@ async function api(req, env, url) {
     const token = `jda_${randomToken(32)}`;
     await env.DB.prepare('INSERT INTO devices (id, user_id, name, token_hash, created_at) VALUES (?,?,?,?,?)')
       .bind(id, user.id, String(body.name || 'PC').slice(0, 60), await sha256hex(token), Date.now()).run();
+    if (await avenox.linkOf(env, user.id)) await avenox.logEvent(env, user.id, 'device_added', 'Nouveau PC associé', String(body.name || 'PC'));
     return json({ id, token });
   }
   const dm = path.match(/^\/api\/devices\/([\w-]+)$/);
   if (dm && m === 'DELETE') {
+    const dev = await env.DB.prepare('SELECT name FROM devices WHERE user_id = ? AND id = ?').bind(user.id, dm[1]).first();
     await env.DB.prepare('DELETE FROM devices WHERE user_id = ? AND id = ?').bind(user.id, dm[1]).run();
     await hub(env, user.id).kick(dm[1]);
+    if (dev && (await avenox.linkOf(env, user.id))) await avenox.logEvent(env, user.id, 'device_removed', 'PC dissocié depuis J.A.R.V.I.S.', dev.name);
     return json({ ok: true });
   }
 
@@ -165,7 +187,13 @@ async function api(req, env, url) {
     return json({ ok: true });
   }
 
+  if (path === '/api/mail' && !(await avenox.allowed(env, user.id, 'jarvis:messages'))) return json({ error: 'Permission « e-mails et messages » non accordée dans Avenox Account.' }, 403);
   if (path === '/api/mail') return json(await hub(env, user.id).mailSummary().catch((e) => ({ error: e.message })));
+
+  // ---------- Voix (micro, synthèse) : permission jarvis:voice pour un compte relié à Avenox ----------
+  if (['/api/voices', '/api/stt', '/api/tts'].includes(path) && !(await avenox.allowed(env, user.id, 'jarvis:voice'))) {
+    return json({ error: 'Permission « voix » non accordée dans Avenox Account.' }, 403);
+  }
 
   // ---------- Voix de JARVIS (Piper, sur le PC) ----------
   if (path === '/api/voices') {
@@ -319,6 +347,8 @@ export default {
     try {
       if (url.pathname === '/ws') return await websocket(req, env);
       if (url.pathname === '/auth/google/callback' && req.method === 'GET') return await handleCallback(env, url);
+      if (url.pathname === '/auth/avenox/start' && req.method === 'GET') return await avenox.start(env, url);
+      if (url.pathname === '/auth/avenox/callback' && req.method === 'GET') return await avenox.callback(req, env, url);
       if (url.pathname === '/api/downloads') {
         const list = env.DOWNLOADS ? (await env.DOWNLOADS.list({ prefix: 'downloads/' })).objects.map((o) => ({ name: o.key.slice(10), size: o.size, uploaded: o.uploaded })) : [];
         return json({ files: list.filter((f) => f.name) });
