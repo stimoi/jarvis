@@ -19,18 +19,37 @@ export const SCOPE_TOOLS = {
   'jarvis:commands': ['run_command', 'kill_process', 'power'],
   'jarvis:files.read': ['read_file', 'list_dir', 'search_files', 'view_image', 'open_path'],
   'jarvis:files.write': ['write_file', 'delete_path', 'move_path', 'copy_path', 'make_dir'],
-  'jarvis:apps': ['open_app', 'open_url', 'list_windows', 'focus_window', 'apps_list', 'app_do'],
+  'jarvis:apps': ['open_app', 'open_url', 'list_windows', 'focus_window', 'apps_list', 'app_do', 'obs'],
   'jarvis:system': ['screen_read', 'screenshot', 'mouse_click', 'mouse_move', 'mouse_scroll', 'keyboard_type', 'key_press', 'clipboard_read', 'clipboard_write', 'set_volume', 'media_control', 'notify'],
   'jarvis:dashboard': ['get_system_info', 'list_processes'],
   'jarvis:messages': ['mail_list', 'mail_read', 'mail_send', 'send_message', 'gmail_list', 'gmail_read', 'gmail_send', 'gcal_list', 'gcal_create'],
+  // Services Avenox (outils avenox_* exécutés par le Worker avec le jeton d'accès Avenox de l'utilisateur, cf. avenox-tools.js).
+  'drive:read': ['avenox_drive_list', 'avenox_drive_read', 'avenox_drive_quota'],
+  'drive:write': ['avenox_drive_save'],
+  'account:read': ['avenox_account'],
+  'earn:read': ['avenox_earn'],
+  'host:read': ['avenox_host'],
 };
-export const JARVIS_SCOPES = [...Object.keys(SCOPE_TOOLS), 'jarvis:voice', 'jarvis:remote'];
+export const JARVIS_SCOPES = [...Object.keys(SCOPE_TOOLS).filter((s) => s.startsWith('jarvis:')), 'jarvis:voice', 'jarvis:remote'];
+/** Permissions sur les autres services Avenox : utilisables seulement par un compte relié (jeton Avenox). */
+export const SERVICE_SCOPES = Object.keys(SCOPE_TOOLS).filter((s) => !s.startsWith('jarvis:'));
+export const ALL_SCOPES = [...JARVIS_SCOPES, ...SERVICE_SCOPES];
+const keepScopes = (s) => String(s || '').split(' ').filter((x) => ALL_SCOPES.includes(x)).join(' ');
 const TOOL_SCOPE = Object.fromEntries(Object.entries(SCOPE_TOOLS).flatMap(([s, tools]) => tools.map((t) => [t, s])));
 /** Permission exigée par un outil (null = outil interne sans accès au PC : mémoire, météo, recherche web, attente). */
 export const scopeForTool = (name) => TOOL_SCOPE[name] || null;
+/** Outil utilisable ? Compte non relié (scopes null) : tout sauf les services Avenox, qui exigent un jeton Avenox. */
+export function toolAllowed(name, scopes) {
+  const s = scopeForTool(name);
+  if (!s) return true;
+  if (scopes === null || scopes === undefined) return !SERVICE_SCOPES.includes(s);
+  return scopes.has(s);
+}
 const SCOPE_LABEL = {
   'jarvis:voice': 'voix', 'jarvis:apps': 'applications', 'jarvis:files.read': 'lecture de fichiers', 'jarvis:files.write': 'modification de fichiers',
   'jarvis:system': 'contrôle du PC', 'jarvis:commands': 'commandes', 'jarvis:remote': 'écran à distance', 'jarvis:dashboard': 'tableau de bord', 'jarvis:messages': 'e-mails et messages',
+  'drive:read': 'lecture de ton Avenox Drive', 'drive:write': 'enregistrement dans ton Avenox Drive', 'account:read': 'compte et Avenox+',
+  'earn:read': 'soldes Avenox Earn', 'host:read': 'serveurs Avenox Host',
 };
 export const scopeLabel = (s) => SCOPE_LABEL[s] || s;
 
@@ -92,12 +111,15 @@ export async function effectiveScopes(env, userId) {
       if (r.ok) {
         const j = await r.json();
         if (j.active && j.sub === link.sub) {
-          const scope = String(j.scope || '').split(' ').filter((s) => s.startsWith('jarvis:')).join(' ');
+          const scope = keepScopes(j.scope);
           await env.DB.prepare('UPDATE avenox_links SET scope = ?, checked_at = ? WHERE user_id = ?').bind(scope, Date.now(), userId).run();
           return new Set(scope.split(' ').filter(Boolean));
         }
+        // Jeton de renouvellement remplacé entre-temps (rotation par le hub) : rien n'est révoqué.
+        const now = await linkOf(env, userId);
+        if (now && now.refresh_enc !== link.refresh_enc) return new Set(now.status === 'revoked' ? [] : now.scope.split(' ').filter(Boolean));
         // Accès révoqué ou expiré côté Avenox : plus aucune permission jusqu'à la reconnexion.
-        await env.DB.prepare("UPDATE avenox_links SET status = 'revoked', scope = '', refresh_enc = NULL, revoked_at = ?, checked_at = ? WHERE user_id = ?").bind(Date.now(), Date.now(), userId).run();
+        await revokeLocal(env, userId);
         await logEvent(env, userId, 'access_lost', 'Accès Avenox expiré ou révoqué : permissions retirées');
         return new Set();
       }
@@ -106,6 +128,62 @@ export async function effectiveScopes(env, userId) {
     }
   }
   return new Set(link.scope.split(' ').filter(Boolean));
+}
+
+async function revokeLocal(env, userId) {
+  await env.DB.prepare("UPDATE avenox_links SET status = 'revoked', scope = '', refresh_enc = NULL, revoked_at = ?, checked_at = ? WHERE user_id = ?").bind(Date.now(), Date.now(), userId).run();
+  dropAccessToken(userId);
+}
+
+// ---------------------------------------------------------------- jeton d'accès (appels aux services Avenox)
+// Utilisé UNIQUEMENT dans le Durable Object de l'utilisateur (un seul exemplaire) : la rotation du jeton de
+// renouvellement n'est jamais faite en parallèle (sinon Avenox y verrait une réutilisation et révoquerait tout).
+const tokens = new Map(); // userId -> { token, exp }
+const inflight = new Map(); // userId -> Promise<string>
+export const dropAccessToken = (userId) => tokens.delete(Number(userId));
+
+export class AvenoxAccessError extends Error {}
+
+/** Jeton d'accès Avenox valide (10 min), renouvelé avec le jeton de renouvellement chiffré en base. */
+export function accessToken(env, userId) {
+  userId = Number(userId);
+  const hit = tokens.get(userId);
+  if (hit && hit.exp > Date.now() + 30000) return Promise.resolve(hit.token);
+  if (!inflight.has(userId)) inflight.set(userId, refreshAccess(env, userId).finally(() => inflight.delete(userId)));
+  return inflight.get(userId);
+}
+
+async function refreshAccess(env, userId) {
+  const link = await linkOf(env, userId);
+  if (!link) throw new AvenoxAccessError("J.A.R.V.I.S. n'est pas relié à un compte Avenox (Réglages › Compte Avenox).");
+  if (link.status !== 'active' || !link.refresh_enc) throw new AvenoxAccessError('Accès Avenox à renouveler : Réglages › Compte Avenox › Se reconnecter avec Avenox.');
+  if (!avenoxReady(env)) throw new AvenoxAccessError('Connexion Avenox indisponible sur ce serveur.');
+  let r;
+  try {
+    r = await fetch(`${issuer(env)}/token`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: basicAuth(env) },
+      body: new URLSearchParams({ grant_type: 'refresh_token', refresh_token: await unseal(env, link.refresh_enc) }),
+      signal: AbortSignal.timeout(6000),
+    });
+  } catch {
+    throw new AvenoxAccessError('Avenox Account est injoignable pour le moment.');
+  }
+  const t = await r.json().catch(() => ({}));
+  if (!r.ok || !t.access_token) {
+    if (t.error === 'invalid_grant') {
+      await revokeLocal(env, userId);
+      await logEvent(env, userId, 'access_lost', 'Accès Avenox expiré ou révoqué : permissions retirées');
+      throw new AvenoxAccessError('Accès Avenox expiré ou révoqué : reconnecte J.A.R.V.I.S. à Avenox (Réglages › Compte Avenox).');
+    }
+    throw new AvenoxAccessError(`Avenox Account a refusé le renouvellement (${t.error || r.status}).`);
+  }
+  // Nouveau jeton de renouvellement (rotation) : enregistré seulement si personne ne l'a changé entre-temps.
+  const scope = keepScopes(t.scope || link.scope);
+  await env.DB.prepare('UPDATE avenox_links SET refresh_enc = ?, scope = ?, checked_at = ? WHERE user_id = ? AND refresh_enc = ?')
+    .bind(t.refresh_token ? await seal(env, t.refresh_token) : link.refresh_enc, scope, Date.now(), userId, link.refresh_enc).run();
+  tokens.set(userId, { token: t.access_token, exp: Date.now() + Math.min(Number(t.expires_in) || 600, 3600) * 1000 });
+  return t.access_token;
 }
 
 /** Vrai si la permission est accordée (ou si le compte n'est pas relié à Avenox). */
@@ -125,8 +203,8 @@ export async function start(env, url) {
   const state = randomToken(16);
   const nonce = randomToken(16);
   // Permissions demandées : celles conservées lors de la dernière liaison (?keep=1), sinon toutes.
-  const want = (url.searchParams.get('scope') || '').split(' ').filter((s) => JARVIS_SCOPES.includes(s));
-  const scope = ['openid', 'profile', 'offline_access', ...(want.length ? want : JARVIS_SCOPES)].join(' ');
+  const want = (url.searchParams.get('scope') || '').split(' ').filter((s) => ALL_SCOPES.includes(s));
+  const scope = ['openid', 'profile', 'offline_access', ...(want.length ? want : ALL_SCOPES)].join(' ');
   const cookie = await signToken({ kind: 'avstate', state, nonce, verifier }, env.JWT_SECRET, 600);
   const p = new URLSearchParams({ client_id: clientId(env), redirect_uri: redirectUri(env), response_type: 'code', scope, state, nonce, code_challenge: challenge, code_challenge_method: 'S256' });
   return new Response(null, {
@@ -172,7 +250,7 @@ export async function callback(req, env, url) {
     const t = await r.json();
     if (!r.ok || !t.id_token) throw new Error(t.error || `token ${r.status}`);
     const claims = await verifyIdToken(env, t.id_token, st.nonce);
-    const scope = String(t.scope || '').split(' ').filter((s) => s.startsWith('jarvis:')).join(' ');
+    const scope = keepScopes(t.scope);
     const link = await env.DB.prepare('SELECT user_id FROM avenox_links WHERE sub = ?').bind(claims.sub).first();
     const ticket = randomToken(24);
     await env.DB.prepare('INSERT INTO avenox_pending (ticket_hash, kind, sub, user_id, scope, refresh_enc, name, expires_at) VALUES (?,?,?,?,?,?,?,?)')
@@ -197,6 +275,7 @@ async function saveLink(env, userId, p) {
   await env.DB.prepare(`INSERT INTO avenox_links (user_id, sub, scope, refresh_enc, status, linked_at, checked_at) VALUES (?,?,?,?, 'active', ?, ?)
     ON CONFLICT(user_id) DO UPDATE SET scope = excluded.scope, refresh_enc = excluded.refresh_enc, status = 'active', checked_at = excluded.checked_at`)
     .bind(userId, p.sub, p.scope, p.refresh_enc, Date.now(), Date.now()).run();
+  dropAccessToken(userId);
 }
 
 /** Connexion d'un compte déjà relié : le ticket donne une session J.A.R.V.I.S. (marquée « via Avenox »). */
@@ -237,7 +316,7 @@ export async function linkStatus(env, userId) {
     status: link?.status || null,
     scopes: scopes ? [...scopes] : [],
     labels: scopes ? [...scopes].map(scopeLabel) : [],
-    missing: link ? JARVIS_SCOPES.filter((s) => !scopes.has(s)).map((s) => ({ scope: s, label: scopeLabel(s) })) : [],
+    missing: link ? ALL_SCOPES.filter((s) => !scopes.has(s)).map((s) => ({ scope: s, label: scopeLabel(s) })) : [],
     accountUrl: `${issuer(env)}/jarvis`,
   };
 }
@@ -298,7 +377,7 @@ export async function handleConnector(req, env, url, hub) {
       return json({ ok: true });
     }
     const scope = String(input.scope || '');
-    if (!JARVIS_SCOPES.includes(scope)) return json({ error: 'invalid_scope' }, 400);
+    if (!ALL_SCOPES.includes(scope)) return json({ error: 'invalid_scope' }, 400);
     const next = link.scope.split(' ').filter((s) => s && s !== scope).join(' ');
     // Avenox a aussi révoqué le jeton de renouvellement : reconnexion demandée (permissions restantes gardées 24 h).
     await env.DB.prepare("UPDATE avenox_links SET scope = ?, refresh_enc = NULL, status = CASE WHEN status = 'revoked' THEN 'revoked' ELSE 'reauth' END, checked_at = ? WHERE user_id = ?").bind(next, Date.now(), userId).run();

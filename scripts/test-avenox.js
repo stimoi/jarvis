@@ -31,9 +31,58 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 // Routeur sortant : chaque Worker joint l'autre par son nom d'hôte ; ai.test = faux fournisseur IA.
 const ROUTER = `
 const ai = [];
+const drive = new Map([['/', 'dir']]); // faux Avenox Drive : chemin -> 'dir' | contenu texte
+const driveLog = [];
+/** Vérifie le jeton délégué comme les vrais services : introspection auprès du VRAI Avenox Account. */
+async function introspect(env, req, client, secret) {
+  const tok = (req.headers.get('Authorization') || '').replace(/^Bearer /, '');
+  const r = await env.ACCOUNT.fetch('https://account.avenox.test/introspect', { method: 'POST', headers: { 'Content-Type': 'application/x-www-form-urlencoded', Authorization: 'Basic ' + btoa(client + ':' + secret) }, body: new URLSearchParams({ token: tok }) });
+  const j = await r.json();
+  return j.active && j.token_type === 'access_token' ? { sub: j.sub, scopes: String(j.scope).split(' ') } : null;
+}
+async function fakeDrive(req, env, u) {
+  const ROUTES = { 'GET /api/v1/drive/list': 'drive:read', 'GET /api/v1/drive/file': 'drive:read', 'GET /api/v1/drive/quota': 'drive:read', 'PUT /api/v1/drive/content': 'drive:write', 'POST /api/v1/drive/folder': 'drive:write' };
+  const need = ROUTES[req.method + ' ' + u.pathname];
+  if (!need) return Response.json({ error: { code: 'forbidden' } }, { status: 403 });
+  const t = await introspect(env, req, 'files', 'files-secret-test-0123456789');
+  if (!t) return Response.json({ error: { code: 'unauthorized' } }, { status: 401 });
+  if (!t.scopes.includes(need)) return Response.json({ error: { code: 'forbidden', message: 'missing permission ' + need } }, { status: 403 });
+  driveLog.push(req.method + ' ' + u.pathname);
+  const p = u.searchParams.get('path');
+  if (u.pathname.endsWith('/quota')) return Response.json({ usedBytes: 10, quotaBytes: 1000, freeBytes: 990 });
+  if (u.pathname.endsWith('/list')) {
+    if (drive.get(p) !== 'dir') return Response.json({ error: { code: 'not_found' } }, { status: 404 });
+    const pre = p === '/' ? '/' : p + '/';
+    return Response.json({ path: p, entries: [...drive].filter(([k]) => k !== p && k.startsWith(pre) && !k.slice(pre.length).includes('/')).map(([k, v]) => ({ name: k.slice(pre.length), path: k, type: v === 'dir' ? 'dir' : 'file', size: v === 'dir' ? 0 : v.length, modifiedAt: new Date().toISOString() })) });
+  }
+  if (u.pathname.endsWith('/file')) return drive.has(p) && drive.get(p) !== 'dir' ? new Response(drive.get(p)) : Response.json({ error: { code: 'not_found' } }, { status: 404 });
+  if (u.pathname.endsWith('/folder')) {
+    const { path } = await req.json();
+    if (drive.has(path)) return Response.json({ error: { code: 'conflict' } }, { status: 409 });
+    drive.set(path, 'dir');
+    return Response.json({ entry: { path } }, { status: 201 });
+  }
+  const text = await req.text();
+  drive.set(p, text);
+  return Response.json({ entry: { path: p, size: text.length } });
+}
 export default {
   async fetch(req, env) {
     const u = new URL(req.url);
+    if (u.hostname === 'files.avenox.test') {
+      if (u.pathname === '/__drive') return Response.json({ files: Object.fromEntries(drive), log: driveLog });
+      return fakeDrive(req, env, u);
+    }
+    if (u.hostname === 'earn.avenox.test') {
+      const t = await introspect(env, req, 'earn-web', 'earn-secret-test-0123456789');
+      if (!t || !t.scopes.includes('earn:read')) return Response.json({ error: { code: 'invalid_token' } }, { status: 401 });
+      return Response.json({ earn: { linked: true, currency: 'EUR', available: 3.5, pending: 1, lifetime: 12 } });
+    }
+    if (u.hostname === 'aide.avenox.test') {
+      if (u.pathname === '/api/v1/articles') return Response.json({ query: u.searchParams.get('q'), articles: [{ slug: 'drive-quota', title: 'Quota du Drive', summary: 'Espace disponible.', topic: 'drive', url: 'https://aide.avenox.test/drive-quota' }] });
+      if (u.pathname === '/api/v1/articles/drive-quota') return Response.json({ slug: 'drive-quota', title: 'Quota du Drive', summary: 'Espace disponible.', body: 'Avenox+ ajoute 300 Go.', url: 'https://aide.avenox.test/drive-quota' });
+      return Response.json({ error: 'not_found' }, { status: 404 });
+    }
     if (u.hostname === 'account.avenox.test') return env.ACCOUNT.fetch(req);
     if (u.hostname === 'jarvis.avenox.test') return env.JARVIS.fetch(req);
     if (u.hostname === 'ai.test') {
@@ -43,8 +92,8 @@ export default {
       const last = body.messages[body.messages.length - 1];
       const reply = (content, tool_calls) => Response.json({ choices: [{ message: { role: 'assistant', content, tool_calls } }] });
       if (last.role === 'tool') return reply('Résultat : ' + String(last.content).slice(0, 200));
-      const m = /^outil (\\w+)/.exec(String(last.content));
-      if (m) return reply(null, [{ id: 'call_' + Math.random().toString(36).slice(2, 8), type: 'function', function: { name: m[1], arguments: m[1] === 'open_app' ? '{"name":"notepad"}' : '{"path":"C:/x"}' } }]);
+      const m = /^outil (\\w+)(?: ([\\s\\S]+))?$/.exec(String(last.content));
+      if (m) return reply(null, [{ id: 'call_' + Math.random().toString(36).slice(2, 8), type: 'function', function: { name: m[1], arguments: m[2] || (m[1] === 'open_app' ? '{"name":"notepad"}' : '{"path":"C:/x"}') } }]);
       return reply('Bonjour.');
     }
     return new Response('hors test', { status: 599 });
@@ -71,6 +120,7 @@ const mf = new Miniflare(convertV4MiniflareOptions({
       durableObjects: { HUB: { className: 'UserHub', useSQLite: true } },
       bindings: {
         JWT_SECRET: 'jwt-test-secret-0123456789', SESSION_SECRET: 'session-test', SETUP_CODE: SETUP, AI_API_KEY: 'gsk_test', AI_BASE_URL: 'https://ai.test',
+        AVENOX_FILES_URL: 'https://files.avenox.test', AVENOX_EARN_URL: 'https://earn.avenox.test', AVENOX_HELP_URL: 'https://aide.avenox.test',
         AVENOX_ISSUER: ACC, AVENOX_CLIENT_ID: 'jarvis', AVENOX_REDIRECT_URI: `${JV}/auth/avenox/callback`, AVENOX_CLIENT_SECRET: CLIENT_SECRET, JARVIS_LINK_SECRET: LINK_SECRET,
       },
     },
@@ -84,9 +134,14 @@ async function runSql(dbName, sql) {
 }
 const accDb = await runSql('account', fs.readdirSync(path.join(accountDir, 'migrations')).filter((f) => f.endsWith('.sql')).sort().map((f) => fs.readFileSync(path.join(accountDir, 'migrations', f), 'utf8')).join(';\n'));
 const jvDb = await runSql('jarvis', fs.readFileSync(path.join(root, 'cloud/schema.sql'), 'utf8'));
-const ALL = 'openid profile offline_access jarvis:voice jarvis:apps jarvis:files.read jarvis:files.write jarvis:system jarvis:commands jarvis:remote jarvis:dashboard jarvis:messages';
+const ALL = 'openid profile offline_access account:read drive:read drive:write earn:read host:read jarvis:voice jarvis:apps jarvis:files.read jarvis:files.write jarvis:system jarvis:commands jarvis:remote jarvis:dashboard jarvis:messages';
 await accDb.prepare('INSERT INTO clients (id, name, url, redirect_uris, post_logout_redirect_uris, secret_hash, first_party, allowed_scopes, created_at) VALUES (?,?,?,?,?,?,1,?,?)')
   .bind('jarvis', 'Avenox Jarvis', JV, JSON.stringify([`${JV}/auth/avenox/callback`]), '[]', createHash('sha256').update(`client:${CLIENT_SECRET}`).digest('base64url'), ALL, Date.now()).run();
+// Services propriétaires des permissions déléguées (introspection du jeton J.A.R.V.I.S.).
+for (const [id, secret, scopes] of [['files', 'files-secret-test-0123456789', 'openid profile drive:read drive:write'], ['earn-web', 'earn-secret-test-0123456789', 'openid profile earn:read']]) {
+  await accDb.prepare('INSERT OR REPLACE INTO clients (id, name, url, redirect_uris, post_logout_redirect_uris, secret_hash, first_party, allowed_scopes, created_at) VALUES (?,?,?,?,?,?,1,?,?)')
+    .bind(id, id, `https://${id}.test`, JSON.stringify([`https://${id}.test/cb`]), '[]', createHash('sha256').update(`client:${secret}`).digest('base64url'), scopes, Date.now()).run();
+}
 
 /** Navigateur : cookies par hôte, redirections manuelles. */
 class Browser {
@@ -229,6 +284,55 @@ await step('outils limités aux permissions accordées (modèle + double contrô
   assert.equal((await jv('/api/tts', pwToken, { method: 'POST', body: JSON.stringify({ text: 'test' }) })).status, 403);
 });
 
+await step('services Avenox : texte rédigé enregistré sur le Drive, relu, Earn et aide (jeton délégué, rotation)', async () => {
+  // Nouvelles permissions demandées : consentement explicite, liaison mise à jour.
+  const { params, consent } = await b.avenoxFlow(`?scope=${encodeURIComponent('jarvis:apps jarvis:dashboard jarvis:remote drive:read drive:write earn:read')}`);
+  assert.equal(consent, true);
+  assert.equal((await jv('/api/auth/avenox/redeem', null, { method: 'POST', body: JSON.stringify({ ticket: params.get('ticket') }) })).status, 200);
+  const st = (await jv('/api/avenox-link', pwToken)).json;
+  assert.deepEqual(st.scopes.sort(), ['drive:read', 'drive:write', 'earn:read', 'jarvis:apps', 'jarvis:dashboard', 'jarvis:remote']);
+  const rt0 = (await jvDb.prepare('SELECT refresh_enc FROM avenox_links').first()).refresh_enc;
+  const run = async (cid, text) => {
+    client.send(JSON.stringify({ type: 'chat', text, cid }));
+    await waitFor(() => client.inbox.find((m) => m.type === 'status' && m.state === 'idle' && m.origin === cid), `fin ${cid}`);
+    return client.inbox.filter((m) => m.type === 'tool_result' && m.origin === cid).pop();
+  };
+  const save = 'outil avenox_drive_save {"path":"/JARVIS/poeme.md","content":"Bonjour Avenox"}';
+  const r1 = await run('s1', save);
+  assert.equal(r1.ok, true, r1.preview);
+  assert.match(r1.preview, /Enregistré sur l'Avenox Drive : \/JARVIS\/poeme\.md/);
+  const d = await (await mf.dispatchFetch('https://files.avenox.test/__drive')).json();
+  assert.equal(d.files['/JARVIS'], 'dir');
+  assert.equal(d.files['/JARVIS/poeme.md'], 'Bonjour Avenox');
+  // Rotation : nouveau jeton de renouvellement enregistré (chiffré).
+  assert.notEqual((await jvDb.prepare('SELECT refresh_enc FROM avenox_links').first()).refresh_enc, rt0);
+  // Remplacement : validation demandée ; refus -> rien n'est modifié.
+  client.send(JSON.stringify({ type: 'chat', text: 'outil avenox_drive_save {"path":"/JARVIS/poeme.md","content":"Version 2"}', cid: 's2' }));
+  const ask = await waitFor(() => client.inbox.find((m) => m.type === 'approval_request' && m.tool === 'avenox_drive_save'), 'validation remplacement');
+  assert.match(ask.summary, /Remplacer le fichier existant/);
+  client.send(JSON.stringify({ type: 'approval', id: ask.id, approved: false }));
+  await waitFor(() => client.inbox.find((m) => m.type === 'status' && m.state === 'idle' && m.origin === 's2'), 'fin s2');
+  assert.equal((await (await mf.dispatchFetch('https://files.avenox.test/__drive')).json()).files['/JARVIS/poeme.md'], 'Bonjour Avenox');
+  const r3 = await run('s3', 'outil avenox_drive_read {"path":"/JARVIS/poeme.md"}');
+  assert.equal(r3.ok, true);
+  assert.match(r3.preview, /Bonjour Avenox/);
+  const r4 = await run('s4', 'outil avenox_earn {}');
+  assert.match(r4.preview, /"available":3.5/);
+  const r5 = await run('s5', 'outil avenox_help_search {"query":"quota"}');
+  assert.match(r5.preview, /Quota du Drive/);
+  // Permission non accordée (host:read) : outil ni proposé ni exécuté.
+  const r6 = await run('s6', 'outil avenox_host {}');
+  assert.equal(r6.ok, false);
+  const calls = await (await mf.dispatchFetch('https://ai.test/__calls')).json();
+  const tools = calls[calls.length - 1].tools;
+  assert.ok(tools.includes('avenox_drive_save') && tools.includes('avenox_earn') && tools.includes('avenox_help_read'));
+  assert.ok(!tools.includes('avenox_host') && !tools.includes('avenox_account'));
+  // Le jeton délégué n'ouvre jamais une route hors liste (suppression, partage).
+  assert.ok(!(await (await mf.dispatchFetch('https://files.avenox.test/__drive')).json()).log.some((l) => !/^(GET|PUT|POST) /.test(l)));
+  const html = await b.fetch(`${ACC}/jarvis`).then((x) => x.text());
+  assert.ok(html.includes('Action « avenox_drive_save » exécutée'));
+});
+
 await step('Avenox Account : appareils et historique via le connecteur signé', async () => {
   const html = await b.fetch(`${ACC}/jarvis`).then((x) => x.text());
   assert.ok(html.includes('Connecté'));
@@ -258,7 +362,7 @@ await step('retrait d’une permission depuis Avenox : effet immédiat dans J.A.
   const r = await b.post(`${ACC}/jarvis/permissions/retirer`, { scope: 'jarvis:apps' }, `${ACC}/jarvis`);
   assert.equal(r.headers.get('Location'), '/jarvis?msg=scope#permissions');
   const st = await waitFor(async () => { const s = (await jv('/api/avenox-link', pwToken)).json; return s.status === 'reauth' && s; }, 'retrait reçu');
-  assert.deepEqual(st.scopes.sort(), ['jarvis:dashboard', 'jarvis:remote']);
+  assert.deepEqual(st.scopes.filter((x) => x.startsWith('jarvis:')).sort(), ['jarvis:dashboard', 'jarvis:remote']);
   client.inbox.length = 0;
   client.send(JSON.stringify({ type: 'chat', text: 'outil open_app', cid: 'c3' }));
   const res = await waitFor(() => client.inbox.find((m) => m.type === 'tool_result' && m.name === 'open_app'), 'open_app refusé');

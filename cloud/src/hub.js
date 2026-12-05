@@ -9,7 +9,8 @@ import { infoTool } from './info.js';
 import { googleTool, isConnected, NEEDS_APPROVAL, approvalSummary } from './google.js';
 import { systemPrompt, splitAwait } from '../../shared/prompt.js';
 import { rcOpts, cleanAppState } from '../../shared/rc.js';
-import { effectiveScopes, scopeForTool, scopeLabel, logEvent } from './avenox.js';
+import { effectiveScopes, scopeForTool, scopeLabel, logEvent, toolAllowed, dropAccessToken } from './avenox.js';
+import { AVENOX_TOOLS, isAvenoxTool, runAvenoxTool, avenoxPrompt } from './avenox-tools.js';
 
 const MAX_STEPS = 24; // assez pour agir seul à l’écran (lire, cliquer, taper, vérifier)
 const MAX_TOOL_TEXT = 20000;
@@ -88,6 +89,7 @@ export class UserHub extends DurableObject {
   }
   /** Avenox Account a retiré une permission (scope) ou tout l'accès (null) : effet immédiat. */
   async avenoxRevoked(scope) {
+    dropAccessToken(Number(this.#meta('userId')));
     await this.#scopes();
     if (scope === null) {
       this.queue = [];
@@ -333,10 +335,10 @@ export class UserHub extends DurableObject {
   }
 
   /** Validation demandée à l'utilisateur pour une action du Worker (pas de PC impliqué). Vrai s'il accepte sous 2 minutes. */
-  #askLocal(tool, summary) {
+  #askLocal(tool, summary, who = 'Google') {
     if (!this.#sockets('client').length) return Promise.resolve(false); // personne pour valider
     const id = crypto.randomUUID();
-    const request = { id, tool, level: 'risky', summary: String(summary).slice(0, 1500), reason: 'Action sur ton compte Google', agentName: 'Google', expiresAt: Date.now() + 120000 };
+    const request = { id, tool, level: 'risky', summary: String(summary).slice(0, 1500), reason: `Action sur ton compte ${who}`, agentName: who, expiresAt: Date.now() + 120000 };
     return new Promise((resolve) => {
       const timer = setTimeout(() => {
         if (this.approvals.delete(id)) this.#toClients({ type: 'approval_resolved', id, approved: false, reason: 'expiré' });
@@ -385,16 +387,15 @@ export class UserHub extends DurableObject {
     this.sql.exec('INSERT INTO messages (role, content, ts) VALUES (?, ?, ?)', 'user', text, Date.now());
 
     const mems = this.sql.exec('SELECT id, fact FROM memories ORDER BY id').toArray();
+    // Compte relié à Avenox : seuls les outils couverts par les permissions accordées sont proposés au modèle.
+    const scopes = await this.#scopes();
     const convo = [
-      { role: 'system', content: systemPrompt(this.#meta('username') || 'utilisateur', agent, mems) },
+      { role: 'system', content: systemPrompt(this.#meta('username') || 'utilisateur', agent, mems) + avenoxPrompt(scopes !== null) },
       ...history,
       { role: 'user', content: text },
     ];
     const google = await isConnected(this.env, Number(this.#meta('userId'))).catch(() => false);
-    // Compte relié à Avenox : seuls les outils couverts par les permissions accordées sont proposés au modèle.
-    const scopes = await this.#scopes();
-    const permitted = (t) => { const s = scopeForTool(t.name); return !s || scopes === null || scopes.has(s); };
-    const tools = toOpenAITools([...(agent ? AGENT_TOOLS : []), ...SERVER_TOOLS, ...INFO_TOOLS, ...(google ? GOOGLE_TOOLS : [])].filter(permitted));
+    const tools = toOpenAITools([...(agent ? AGENT_TOOLS : []), ...SERVER_TOOLS, ...INFO_TOOLS, ...(google ? GOOGLE_TOOLS : []), ...AVENOX_TOOLS].filter((t) => toolAllowed(t.name, scopes)));
     const ai = await loadProviders(this.env);
 
     let final = '';
@@ -446,10 +447,11 @@ export class UserHub extends DurableObject {
     const name = call.function?.name;
     // Double contrôle côté serveur : un outil hors permissions est refusé même si le modèle l'appelle.
     const need = scopeForTool(name);
-    if (need && scopes !== null && !scopes.has(need)) {
+    if (!toolAllowed(name, scopes)) {
+      this.#toClients({ type: 'tool_result', id: call.id, name, ok: false, preview: 'Permission non accordée', origin });
+      if (scopes === null) return { text: "Erreur : cet outil exige de relier J.A.R.V.I.S. à un compte Avenox (Réglages › Compte Avenox)." };
       const uid = Number(this.#meta('userId'));
       await logEvent(this.env, uid, 'denied', `Action « ${name} » refusée : permission « ${scopeLabel(need)} » non accordée`, agent?.name);
-      this.#toClients({ type: 'tool_result', id: call.id, name, ok: false, preview: 'Permission non accordée', origin });
       return { text: `Erreur : permission « ${scopeLabel(need)} » non accordée dans Avenox Account (account.avenox.fr/jarvis).` };
     }
     let args = {};
@@ -476,6 +478,8 @@ export class UserHub extends DurableObject {
         if (!(await isConnected(this.env, userId))) out = { text: "Erreur : Google n'est pas connecté (Réglages › Google)." };
         else if (NEEDS_APPROVAL.has(name) && !(await this.#askLocal(name, approvalSummary(name, args)))) out = { text: "Erreur : l'utilisateur a refusé ou n'a pas répondu à temps." };
         else out = { text: await googleTool(this.env, userId, name, args) };
+      } else if (isAvenoxTool(name)) {
+        out = { text: await runAvenoxTool(this.env, Number(this.#meta('userId')), name, args, (summary) => this.#askLocal(name, summary, 'Avenox')) };
       } else if (!AGENT_TOOLS.some((t) => t.name === name)) {
         out = { text: `Erreur : outil inconnu (${name}).` };
       } else if (!agent) {
@@ -492,7 +496,7 @@ export class UserHub extends DurableObject {
     }
     this.#toClients({ type: 'tool_result', id: call.id, name, ok: !out.text.startsWith('Erreur'), preview: out.text.slice(0, 300), origin });
     // Historique visible dans Avenox Account (nom de l'action uniquement, jamais ses arguments ni son résultat).
-    if (need && scopes !== null) await logEvent(this.env, Number(this.#meta('userId')), 'action', `Action « ${name} » ${out.text.startsWith('Erreur') ? 'échouée' : 'exécutée'}`, agent?.name);
+    if (need && scopes !== null) await logEvent(this.env, Number(this.#meta('userId')), 'action', `Action « ${name} » ${out.text.startsWith('Erreur') ? 'échouée' : 'exécutée'}`, isAvenoxTool(name) ? 'Avenox' : agent?.name);
     return out;
   }
 }
